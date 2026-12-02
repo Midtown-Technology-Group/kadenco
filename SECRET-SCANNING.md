@@ -12,18 +12,16 @@ python3 -I scripts/secret_gate.py
 python3 -I scripts/secret_gate.py --base refs/remotes/origin/release
 # Initial publication, empty remote or orphan history, explicitly:
 python3 -I scripts/secret_gate.py --all-history
-# Offline regression checks (no GitGuardian calls):
+# Offline gate regression checks:
 python3 -I scripts/test_secret_gate.py -q
 ```
 
 On native Windows, invoke the approved absolute interpreter with PowerShell:
 `& "$env:MTG_SECRET_GATE_PYTHON" -I scripts/secret_gate.py --base refs/remotes/origin/main`. Python 3.11+, Git, and
-ggshield on PATH are required. Require ggshield **>=1.56.1,<2**; this gate was tested with **1.56.1**.
-Install ggshield through the approved development-tool environment. Use existing
-native ggshield authentication or an approved process-injected
-`GITGUARDIAN_API_KEY`; never put credentials in the repository. For a private
-GitGuardian instance, explicitly set its approved `GITGUARDIAN_INSTANCE`.
-The gate never logs in, creates a key, or requests additional access.
+Gitleaks **8.30.1** on absolute PATH are required. Use the approved external
+tool installation. The scanner runs locally with bundled detection rules and
+requires no API credentials or quota. Default-base lookup can still use Git's
+configured remote. With an explicit, already-fetched base, the scan is offline.
 
 By default the gate queries the configured `origin` remote's **current default
 HEAD**, resolves that commit locally, and scans `base..HEAD`. It does not assume
@@ -42,19 +40,18 @@ publication is not covered by the scan, stop; do not reuse its clean result.
 `--pre-push` reads Git's standard four-column ref updates from stdin, validates
 all updates, then scans each `old..new` range. Force pushes include all commits
 unique to the new tip. A new ref scans **all reachable history**, including root
-commits; it can cost more API quota. Multiple updates and lightweight commit tags are supported. Annotated tags are
+commits. Multiple updates and lightweight commit tags are supported. Annotated tags are
 blocked with exit 20 because commit-range scanning does not cover annotation
 text. Rerunning this gate still exits 20, even after an external annotation scan.
 This gate does not offer a bypass. Unknown tips and non-commit tags block. Deletes have no content.
 No hooks or Git configuration are installed automatically; compose existing hooks
 rather than replacing them. Agent instructions require the gate even without hooks.
 
-All commits in the selected range reach `ggshield secret scan commit-range`,
-including merged side history and content subsequently removed. There is no hook
-commit-count cap. Native ggshield detector/file limits still apply (including
-binary/oversize content); this is not an attestation that every byte was scanned.
-See the official [commit-range](https://docs.gitguardian.com/ggshield-docs/reference/secret/scan/commit-range)
-and [configuration](https://docs.gitguardian.com/ggshield-docs/configuration) references.
+Gitleaks scans Git patches for the selected range, including merged side
+history, merge-resolution changes and content subsequently removed. Git renders
+patches as text even when candidate attributes mark a path as binary. There is
+no hook commit-count cap. Gitleaks detection limits still apply. See
+[Gitleaks Git scanning](https://github.com/gitleaks/gitleaks#git).
 
 Only exit **0 / CLEAN** means a successful scanner run. Other outcomes block:
 
@@ -62,20 +59,19 @@ Only exit **0 / CLEAN** means a successful scanner run. Other outcomes block:
 | ---- | ----------------------------------------------------------------------------------------------------------- |
 | 1    | Findings; remediate before publication                                                                      |
 | 2    | Invalid gate arguments                                                                                      |
-| 3    | Authentication failed/unavailable; owner must restore approved native auth                                  |
 | 4    | Scan/transport/server/timeout error, or HEAD/base changed between initial resolution and final verification |
 | 10   | Skipped: empty range or deletion-only input; no clean scan claimed                                          |
 | 20   | Invalid/unavailable base, Git operation, history or hook input                                              |
 | 21   | Required executable unavailable                                                                             |
 
-No skip or fail-open switch is provided. Strict temporary scanner configuration
-ignores local/global exclusions and exit-zero settings; dotenv loading and scanner
-log files are disabled, and all secrets are requested. Credentials stay in their
-native storage/process environment. Raw findings and diagnostics are suppressed,
-including source context; investigate findings locally in an approved private
-terminal. Do not paste secret values into chat, tickets or logs.
+The gate uses the pinned scanner's bundled rules with a temporary configuration
+and empty ignore file. It ignores repository and environment scanner settings,
+baselines, and inline allow comments. Raw findings and diagnostics stay private.
+The gate checks the pinned scanner's private diagnostics for Git subprocess
+failures, even if the scanner itself exits zero.
+Inspect findings locally in an approved terminal.
 
-GitGuardian App/server-side checks, CI secret scans, Gitleaks, branch protection,
+GitGuardian App/server-side checks, CI secret scans, branch protection,
 and existing approval controls remain required and unchanged. Local scanning adds
 an earlier gate; it does not replace them. Existing offline CI entry points remain
 offline; agent guidance requires this additional gate. Use the local wrapper where
@@ -122,9 +118,9 @@ Explicit `--base` accepts only a fully qualified ref (for example,
 `origin/main` block with exit 20 because a local branch can shadow them.
 Unsupported metadata path encodings also block with BASE_ERROR (exit 20).
 
-Git/scanner credential boundary: Git children launched directly by this gate do not receive ggshield credential
-variables. ggshield receives the approved API key/instance selectors, and Git
-processes launched by ggshield can inherit them.
+Git and scanner subprocesses do not receive GitGuardian credentials or Gitleaks
+configuration variables. The scanner runs from a private temporary directory so
+Gitleaks cannot load a candidate checkout's ignore file.
 Git trace and executable proxy overrides are removed. Existing native Git
 configuration and credential helpers remain trusted prerequisites. Explicit
 global/system config selectors must resolve to approved absolute paths outside
