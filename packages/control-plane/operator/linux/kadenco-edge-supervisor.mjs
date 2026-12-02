@@ -234,6 +234,9 @@ try {
     executorToken: field(secrets, "Executor Bearer"),
     ownerTokens,
   });
+  // Match run-edge.mjs's private stdin limit, including JSON escaping and framing.
+  if (Buffer.byteLength(bootstrap, "utf8") > 65536)
+    throw Error("supervisor_secret_input_too_large");
   children.adapter = child(
     process.execPath,
     [join(cfg.releasePath, "packages/control-plane/operator/run-edge.mjs"), cfg.supervisorConfig],
