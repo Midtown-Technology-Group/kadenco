@@ -38,6 +38,24 @@ argv or logs. The tunnel client receives its API key and the MCP authorization
 in its environment (as on Windows); any process it starts would inherit them.
 `edge.json` names the endpoint, key file, record identifiers and field labels.
 
+After durable admission, configure additional owners in `central-supervisor.json`
+with `additionalOwnerBearerFields`, an object mapping each admitted principal ID
+to the label of its unique bearer field in the existing Keeper secrets record.
+Install the matching edge policy and supervisor configuration while the edge is
+stopped. The adapter checks every loaded bearer against its principal's policy
+hash. Remove the mapping and disable the principal through the normal policy
+process when withdrawing access.
+
+The complete UTF-8 JSON bootstrap must fit in 65,536 bytes, including all
+credentials and JSON framing. An oversized configuration is refused before
+the supervisor starts the adapter.
+
+The existing Eddie tunnel continues to supply Eddie's credential. Route other
+owners through a separate HTTPS ingress that forwards only `/mcp`, sends the
+loopback Host header expected by the adapter, and preserves each caller's
+`Authorization` header. Verify that anonymous requests are refused and that each
+owner uses its own receipts before enabling subscriptions or native commands.
+
 ## Fleet host access
 
 The edge's SSH key is authorized on every fleet host with
