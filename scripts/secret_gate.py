@@ -418,7 +418,7 @@ def scan(revisions, executable):
             print(f"SCANNING: {count} commit(s), {revision}", flush=True)
             log_args = (
                 "--root --full-history --diff-merges=separate --format=medium "
-                "--no-notes --no-color --no-ext-diff --no-show-signature "
+                "--no-notes --no-color --no-ext-diff --no-show-signature --text "
                 f"--no-textconv --no-renames --src-prefix=a/ --dst-prefix=b/ {revision} --"
             )
             # Even redacted findings may include sensitive source context.
@@ -426,7 +426,7 @@ def scan(revisions, executable):
                 [
                     executable, "git", "--config", str(config),
                     "--gitleaks-ignore-path", str(ignore), "--ignore-gitleaks-allow",
-                    "--redact=100", "--no-banner", "--log-level", "error",
+                    "--redact=100", "--no-banner", "--log-level", "debug",
                     "--exit-code", "90", "--log-opts", log_args,
                     directory,
                 ],
@@ -440,8 +440,14 @@ def scan(revisions, executable):
                     4,
                     f"SCAN_ERROR: scanner exit {result.returncode}; publication blocked.",
                 )
-            # Gitleaks can log a Git subprocess error and still return zero.
-            if result.stderr:
+            # Gitleaks 8.30.1 reports a failed Git Wait at debug level and can
+            # still exit zero. Keep the transcript private and require its
+            # clean completion message as well as the absence of errors.
+            if (
+                b"command aborted" in result.stderr
+                or re.search(rb"\b(?:WRN|ERR|FTL|PNC)\b", result.stderr)
+                or b"no leaks found" not in result.stderr
+            ):
                 raise GateError(4, "SCAN_ERROR: scanner reported an error; publication blocked.")
 
 

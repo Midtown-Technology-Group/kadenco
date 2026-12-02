@@ -51,17 +51,22 @@ assert not Path(args[args.index("--gitleaks-ignore-path")+1]).read_text()
 log_args = args[args.index("--log-opts")+1].split()
 assert "--diff-merges=separate" in log_args
 assert "--no-textconv" in log_args
+assert "--text" in log_args
 revision = log_args[-2]
 with open(os.environ["GATE_CALLS"], "a", encoding="utf-8") as calls:
     calls.write(revision + "\\n")
 if "GATE_CODE" in os.environ:
     print("sensitive-output-must-stay-private", file=sys.stderr)
+    print("12:00PM ERR scanner failure", file=sys.stderr)
     sys.exit(int(os.environ["GATE_CODE"]))
+if os.environ.get("GATE_ABORTED_GIT"):
+    print("12:00PM DBG command aborted error=signal", file=sys.stderr)
 commits = subprocess.check_output(["git", "rev-list", revision], text=True)
 for sha in commits.splitlines():
     diff = subprocess.check_output(["git", "show", sha], text=True)
     if "synthetic-secret-marker" in diff:
         sys.exit(90)
+print("12:00PM INF no leaks found", file=sys.stderr)
 sys.exit(0)
 """
 
@@ -208,6 +213,12 @@ class SecretGateTests(unittest.TestCase):
         (self.repo / ".gitleaksignore").write_text("unsafe suppression")
         self.commit("synthetic-secret-marker")
         self.assertEqual(self.run_gate("--base", self.base).returncode, 1)
+
+    def test_silent_git_child_failure_blocks_despite_clean_summary(self):
+        self.env["GATE_ABORTED_GIT"] = "1"
+        result = self.run_gate("--base", self.base)
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertNotIn("command aborted", result.stderr)
 
     def test_missing_scanner_blocks(self):
         """Prove missing scanner blocks."""
@@ -395,7 +406,8 @@ class SecretGateTests(unittest.TestCase):
         token = "gh" + "p_" + "aQ8mR4uK6vJ9xS3pH2nZ5cL7tW1yB0eD4fG6"
         (self.repo / ".gitleaks.toml").write_text("invalid candidate config")
         (self.repo / ".gitleaksignore").write_text("invalid candidate ignore file")
-        self.git("add", ".gitleaks.toml", ".gitleaksignore")
+        (self.repo / ".gitattributes").write_text("file.txt binary\n")
+        self.git("add", ".gitleaks.toml", ".gitleaksignore", ".gitattributes")
         merge = self.commit(f'token = "{token}" # gitleaks:allow\n')
         self.commit("secret removed")
         result = self.run_gate("--base", self.head)

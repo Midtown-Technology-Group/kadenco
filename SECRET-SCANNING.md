@@ -48,9 +48,10 @@ No hooks or Git configuration are installed automatically; compose existing hook
 rather than replacing them. Agent instructions require the gate even without hooks.
 
 Gitleaks scans Git patches for the selected range, including merged side
-history, merge-resolution changes and content subsequently removed. There is no
-hook commit-count cap. Gitleaks detection and Git patch limits still apply,
-including binary content. See [Gitleaks Git scanning](https://github.com/gitleaks/gitleaks#git).
+history, merge-resolution changes and content subsequently removed. Git renders
+patches as text even when candidate attributes mark a path as binary. There is
+no hook commit-count cap. Gitleaks detection limits still apply. See
+[Gitleaks Git scanning](https://github.com/gitleaks/gitleaks#git).
 
 Only exit **0 / CLEAN** means a successful scanner run. Other outcomes block:
 
@@ -66,6 +67,8 @@ Only exit **0 / CLEAN** means a successful scanner run. Other outcomes block:
 The gate uses the pinned scanner's bundled rules with a temporary configuration
 and empty ignore file. It ignores repository and environment scanner settings,
 baselines, and inline allow comments. Raw findings and diagnostics stay private.
+The gate checks the pinned scanner's private diagnostics for Git subprocess
+failures, even if the scanner itself exits zero.
 Inspect findings locally in an approved terminal.
 
 GitGuardian App/server-side checks, CI secret scans, branch protection,
