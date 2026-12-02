@@ -21,6 +21,11 @@ const session = z
   })
   .strict();
 const hostName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/);
+const accessIdentityFields = {
+  issuer: z.string().regex(/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/),
+  audience: z.string().min(1).max(200),
+  identityProviderId: z.string().uuid(),
+};
 const localClient = z.object({ origin: z.string().url(), tokenFile: z.string().min(1) }).strict();
 const readGrant = z
   .object({
@@ -98,6 +103,15 @@ export const configSchema = z
       .strict()
       .optional(),
     callbackHosts: z.array(z.string().regex(/^[a-z0-9.-]+$/)).max(10),
+    mcpAccess: z
+      .object({
+        ...accessIdentityFields,
+        principalId: z.string().min(1).max(100),
+        email: z.email().max(254),
+        expiresAt: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
     collaboration: z
       .object({
         enabled: z.boolean().default(false),
@@ -109,9 +123,7 @@ export const configSchema = z
             const u = new URL(s);
             return u.protocol === "https:" && u.origin === s;
           }),
-        issuer: z.string().regex(/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/),
-        audience: z.string().min(1).max(200),
-        identityProviderId: z.string().uuid(),
+        ...accessIdentityFields,
         brokerPrincipal: z.string().min(1).max(100),
         ownerSubjects: z.array(z.string().min(1).max(200)).min(1).max(20),
       })
@@ -203,6 +215,16 @@ export const configSchema = z
         message: "local MCP client requires local source and fleet helper",
       });
     const hosts = p.fleetRead?.hosts.map((h) => h.name) ?? [];
+    if (p.mcpAccess) {
+      const owner = p.principals.find((x) => x.id === p.mcpAccess?.principalId);
+      if (!owner || owner.eddieCaller || owner.eddieHostCaller)
+        ctx.addIssue({
+          code: "custom",
+          message: "MCP Access requires an explicit owner principal",
+        });
+      if (p.collaboration?.audience === p.mcpAccess.audience)
+        ctx.addIssue({ code: "custom", message: "MCP Access requires a dedicated audience" });
+    }
     if (p.collaboration) {
       const c = p.collaboration,
         broker = p.principals.find((x) => x.id === c.brokerPrincipal && x.enabled !== false);
