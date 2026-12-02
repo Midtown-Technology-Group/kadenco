@@ -453,7 +453,7 @@ test("MCP Access assertions confer only the configured owner's active scope", as
   assert.match(await existing.text(), /thread-a/);
   const status = await fetch(url + "/status", { headers: assertion });
   assert.equal(status.status, 401);
-  for (const token of ["forged", await sign("guest-application")]) {
+  for (const token of ["", "forged", await sign("guest-application")]) {
     const rejected = await call({ ...bearer, "cf-access-jwt-assertion": token });
     assert.equal(rejected.status, 401);
   }

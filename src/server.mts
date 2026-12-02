@@ -880,6 +880,34 @@ export function makeMcp(
   return server;
 }
 
+async function accessOwner(bridge, assertion, access, authenticateAccess) {
+  try {
+    const user = await authenticateAccess(assertion, access);
+    const current = bridge.policy();
+    const active = current.mcpAccess;
+    const principal = current.principals.find((p) => p.id === access.principalId);
+    const now = Date.now();
+    if (
+      active?.issuer === access.issuer &&
+      active.audience === access.audience &&
+      active.identityProviderId === access.identityProviderId &&
+      active.email === access.email &&
+      active.principalId === access.principalId &&
+      active.expiresAt > now &&
+      user.expiresAt > now &&
+      user.email === active.email &&
+      principal &&
+      principal.enabled !== false &&
+      !principal.eddieCaller &&
+      !principal.eddieHostCaller
+    )
+      return principal.id;
+  } catch {
+    // An asserted identity that fails verification is an explicit denial.
+  }
+  return assertion === undefined ? undefined : null;
+}
+
 export function httpServer(bridge, { authenticateAccess = accessIdentity() } = {}) {
   const host = localhostHostValidation(),
     origin = localhostOriginValidation();
@@ -929,35 +957,19 @@ export function httpServer(bridge, { authenticateAccess = accessIdentity() } = {
     try {
       const policy = bridge.policy();
       const access = policy.mcpAccess;
-      const assertion = req.headers["cf-access-jwt-assertion"];
-      if (access && assertion !== undefined) {
-        try {
-          const user = await authenticateAccess(assertion, access);
-          const current = bridge.policy();
-          const active = current.mcpAccess;
-          const principal = current.principals.find((p) => p.id === access.principalId);
-          const now = Date.now();
-          if (
-            active?.issuer === access.issuer &&
-            active.audience === access.audience &&
-            active.identityProviderId === access.identityProviderId &&
-            active.email === access.email &&
-            active.principalId === access.principalId &&
-            active.expiresAt > now &&
-            user.expiresAt > now &&
-            user.email === active.email &&
-            principal &&
-            principal.enabled !== false &&
-            !principal.eddieCaller &&
-            !principal.eddieHostCaller
+      const verifiedAccess = access
+        ? await accessOwner(
+            bridge,
+            req.headers["cf-access-jwt-assertion"],
+            access,
+            authenticateAccess,
           )
-            owner = principal.id;
-        } catch {
-          // A rejected Access assertion cannot fall back to another principal.
-        }
-      } else {
-        owner = principalFor(req.headers.authorization, policy);
-      }
+        : undefined;
+      const bearerOwner = principalFor(
+        req.headers.authorization,
+        access ? bridge.policy() : policy,
+      );
+      owner = verifiedAccess === undefined ? bearerOwner : verifiedAccess;
     } catch {
       res.writeHead(503);
       res.end();
