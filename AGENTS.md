@@ -21,7 +21,7 @@ Before publishing the current PR branch, commit the complete candidate and run
 On native Windows PowerShell, run
 `& "$env:MTG_SECRET_GATE_PYTHON" -I scripts/secret_gate.py --base refs/remotes/origin/main`.
 Require the gate's exit code 0 (`$LASTEXITCODE` in PowerShell);
-missing tooling/authentication, scan errors and skipped scans block publication.
+missing tooling, scan errors and skipped scans block publication.
 Then run the existing repository gates. Repeat after changing outgoing commits.
 Push exactly the scanned HEAD. This PR scan covers the current branch against its
 fetched intended base; other refs, multi-ref pushes and rewritten history require
@@ -34,7 +34,7 @@ Local tooling: `npm run pre-pr`.
 For a non-default PR target, fetch its destination and pass that exact ref to
 `--base`; the remote default is not a substitute for a release/maintenance base.
 
-The secret gate requires Python 3.11+ and approved ggshield >=1.56.1,<2.
+The secret gate requires Python 3.11+ and approved Gitleaks 8.30.1.
 
 Explicit bases require fully qualified refs such as `refs/remotes/origin/main`
 or full commit SHAs; ambiguous short names block with exit 20.

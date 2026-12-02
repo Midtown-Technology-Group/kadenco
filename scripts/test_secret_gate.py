@@ -27,8 +27,8 @@ args = sys.argv[1:]
 assert not Path.cwd().resolve().is_relative_to(
     Path(os.environ["GIT_WORK_TREE"]).resolve()
 )
-if args == ["--version"]:
-    print("ggshield, version " + os.environ.get("GATE_VERSION", "1.56.1"))
+if args == ["version"]:
+    print(os.environ.get("GATE_VERSION", "8.30.1"))
     sys.exit(0)
 if os.environ.get("GATE_BREAK_FIXTURE"):
     raise RuntimeError("fixture precondition failure")
@@ -36,27 +36,32 @@ assert not any(
     Path(entry).resolve().is_relative_to(Path.cwd().resolve())
     for entry in os.get_exec_path()
 )
-assert "--all-secrets" in args
-assert os.environ["GITGUARDIAN_EXIT_ZERO"] == "false"
-assert os.environ["GITGUARDIAN_DONT_LOAD_ENV"] == "1"
-assert "GITGUARDIAN_LOG_FILE" not in os.environ
+assert args[0] == "git"
+assert "--ignore-gitleaks-allow" in args
+assert args[args.index("--exit-code")+1] == "90"
+assert Path(args[-1]).resolve() == Path.cwd().resolve()
+assert not any(name.startswith(("GITLEAKS_", "GITGUARDIAN_")) for name in os.environ)
 assert not any(name in os.environ for name in (
     "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP", "PYTHONINSPECT",
     "GIT_EXEC_PATH", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND",
     "GIT_TRACE2_EVENT", "GIT_TRACE2_ENV_VARS",
 ))
-assert "ignored_paths" not in Path(args[args.index("--config-path")+1]).read_text()
-revision = args[-1]
+assert Path(args[args.index("--config")+1]).read_text().strip() == "[extend]\\nuseDefault = true"
+assert not Path(args[args.index("--gitleaks-ignore-path")+1]).read_text()
+log_args = args[args.index("--log-opts")+1].split()
+assert "--diff-merges=separate" in log_args
+assert "--no-textconv" in log_args
+revision = log_args[-2]
 with open(os.environ["GATE_CALLS"], "a", encoding="utf-8") as calls:
     calls.write(revision + "\\n")
 if "GATE_CODE" in os.environ:
-    print("sensitive-output-must-stay-private")
+    print("sensitive-output-must-stay-private", file=sys.stderr)
     sys.exit(int(os.environ["GATE_CODE"]))
 commits = subprocess.check_output(["git", "rev-list", revision], text=True)
 for sha in commits.splitlines():
     diff = subprocess.check_output(["git", "show", sha], text=True)
     if "synthetic-secret-marker" in diff:
-        sys.exit(1)
+        sys.exit(90)
 sys.exit(0)
 """
 
@@ -94,7 +99,7 @@ class SecretGateTests(unittest.TestCase):
         self.head = self.commit("feature")
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        fake = self.bin / "ggshield"
+        fake = self.bin / "gitleaks"
         (self.bin / "fake.py").write_text(FAKE)
         if os.name == "nt":
             fake.with_suffix(".cmd").write_text(
@@ -187,21 +192,22 @@ class SecretGateTests(unittest.TestCase):
         self.assertIn("SKIPPED:", result.stderr)
         self.assertFalse(self.calls.exists())
 
-    def test_auth_scan_errors_and_output_redaction(self):
-        """Prove auth scan errors and output redaction."""
-        for scanner_code, gate_code in ((1, 1), (3, 3), (2, 4), (4, 4), (128, 4)):
+    def test_scan_errors_and_output_redaction(self):
+        """Prove findings and scanner errors are distinct and output is suppressed."""
+        for scanner_code, gate_code in ((90, 1), (0, 4), (1, 4), (2, 4), (128, 4)):
             with self.subTest(scanner_code=scanner_code):
                 self.env["GATE_CODE"] = str(scanner_code)
                 result = self.run_gate("--base", self.base)
                 self.assertEqual(result.returncode, gate_code)
                 self.assertNotIn("sensitive-output", result.stdout + result.stderr)
 
-    def test_fail_open_environment_and_dotenv_cannot_bypass(self):
-        """Prove fail open environment and dotenv cannot bypass."""
-        self.env.update(GITGUARDIAN_EXIT_ZERO="true", GITGUARDIAN_LOG_FILE="unsafe.log")
-        (self.repo / ".env").write_text("GITGUARDIAN_EXIT_ZERO=true\n")
-        self.assertEqual(self.run_gate("--base", self.base).returncode, 0)
-        self.assertFalse((self.repo / "unsafe.log").exists())
+    def test_candidate_config_and_environment_are_ignored(self):
+        """The scanner receives only the gate's pinned rules and empty ignore file."""
+        self.env.update(GITLEAKS_CONFIG="unsafe.toml", GITLEAKS_CONFIG_TOML="unsafe")
+        (self.repo / ".gitleaks.toml").write_text("unsafe config")
+        (self.repo / ".gitleaksignore").write_text("unsafe suppression")
+        self.commit("synthetic-secret-marker")
+        self.assertEqual(self.run_gate("--base", self.base).returncode, 1)
 
     def test_missing_scanner_blocks(self):
         """Prove missing scanner blocks."""
@@ -369,6 +375,34 @@ class SecretGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(secret, self.git("rev-list", self.calls.read_text().strip()))
 
+    def test_real_gitleaks_scans_merge_resolution_without_candidate_suppressions(self):
+        """Qualify the pinned scanner against a secret introduced only by a merge."""
+        scanner = shutil.which("gitleaks")
+        if not scanner:
+            self.skipTest("approved Gitleaks is not installed")
+        version = subprocess.check_output([scanner, "version"], text=True).strip()
+        if version != "8.30.1":
+            self.skipTest("approved Gitleaks version is not installed")
+        self.env["PATH"] = os.environ["PATH"]
+        self.assertEqual(self.run_gate("--base", self.base).returncode, 0)
+        self.git("switch", "-q", "-c", "side", self.base)
+        (self.repo / "side.txt").write_text("side fixture")
+        self.git("add", "side.txt")
+        self.git("commit", "-q", "-m", "side fixture")
+        self.git("switch", "-q", "feature")
+        self.git("merge", "--no-ff", "--no-commit", "side")
+        # Construct a synthetic pattern match without placing one in source.
+        token = "gh" + "p_" + "aQ8mR4uK6vJ9xS3pH2nZ5cL7tW1yB0eD4fG6"
+        (self.repo / ".gitleaks.toml").write_text("invalid candidate config")
+        (self.repo / ".gitleaksignore").write_text("invalid candidate ignore file")
+        self.git("add", ".gitleaks.toml", ".gitleaksignore")
+        merge = self.commit(f'token = "{token}" # gitleaks:allow\n')
+        self.commit("secret removed")
+        result = self.run_gate("--base", self.head)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertEqual(self.run_gate("--base", merge).returncode, 0)
+
     def test_option_like_ref_rejected_before_git(self):
         """Reject agent-supplied option arguments before command invocation."""
         with patch("secret_gate.git") as command:
@@ -400,7 +434,7 @@ class SecretGateTests(unittest.TestCase):
     def test_checkout_executable_cannot_claim_clean(self):
         """A checkout-owned decoy must not replace the approved scanner."""
         self.commit("synthetic-secret-marker")
-        decoy = self.repo / ("ggshield.cmd" if os.name == "nt" else "ggshield")
+        decoy = self.repo / ("gitleaks.cmd" if os.name == "nt" else "gitleaks")
         decoy.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
         decoy.chmod(0o700)
         self.env["PATH"] = str(self.repo) + os.pathsep + self.env["PATH"]
@@ -414,10 +448,10 @@ class SecretGateTests(unittest.TestCase):
             patch.dict(os.environ),
             patch("secret_gate.Path.cwd", return_value=self.repo),
             patch(
-                "secret_gate.shutil.which", return_value=str(self.repo / "ggshield.cmd")
+                "secret_gate.shutil.which", return_value=str(self.repo / "gitleaks.cmd")
             ),
         ):
-            self.assertIsNone(secret_gate.executable("ggshield"))
+            self.assertIsNone(secret_gate.executable("gitleaks"))
 
     def test_git_exec_path_cannot_load_checkout_transport_helpers(self):
         """An inherited helper directory must not execute checkout code."""
@@ -503,15 +537,15 @@ class SecretGateTests(unittest.TestCase):
 
     def scanner_decoy(self, directory):
         """Create a version-compatible no-scan decoy to prove tool exclusion."""
-        decoy = directory / ("ggshield.cmd" if os.name == "nt" else "ggshield")
+        decoy = directory / ("gitleaks.cmd" if os.name == "nt" else "gitleaks")
         if os.name == "nt":
             decoy.write_text(
-                '@if "%~1"=="--version" echo ggshield, version 1.56.1\n@exit /b 0\n'
+                '@if "%~1"=="version" echo 8.30.1\n@exit /b 0\n'
             )
         else:
             decoy.write_text(
-                '#!/bin/sh\nif [ "$1" = "--version" ]; then\n'
-                'echo "ggshield, version 1.56.1"\nfi\nexit 0\n'
+                '#!/bin/sh\nif [ "$1" = "version" ]; then\n'
+                'echo "8.30.1"\nfi\nexit 0\n'
             )
         decoy.chmod(0o700)
 
@@ -608,7 +642,7 @@ class SecretGateTests(unittest.TestCase):
         self.commit("synthetic-secret-marker")
         linked = self.root / "linked"
         self.git("worktree", "add", "--detach", str(linked), "HEAD")
-        decoy = self.repo / ("ggshield.cmd" if os.name == "nt" else "ggshield")
+        decoy = self.repo / ("gitleaks.cmd" if os.name == "nt" else "gitleaks")
         decoy.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
         decoy.chmod(0o700)
         env = dict(self.env, PATH=str(self.repo) + os.pathsep + self.env["PATH"])
@@ -743,7 +777,7 @@ class SecretGateTests(unittest.TestCase):
         child = parent / "modules/child"
         linked = self.root / "submodule-linked"
         self.git("-C", str(child), "worktree", "add", "--detach", str(linked), "HEAD")
-        decoy = child / ("ggshield.cmd" if os.name == "nt" else "ggshield")
+        decoy = child / ("gitleaks.cmd" if os.name == "nt" else "gitleaks")
         decoy.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
         decoy.chmod(0o700)
         env = dict(self.env, PATH=str(child) + os.pathsep + self.env["PATH"])
@@ -782,7 +816,7 @@ class SecretGateTests(unittest.TestCase):
 
     def test_unsupported_scanner_version_blocks(self):
         """Unknown scanner contracts must not yield a clean publication result."""
-        self.env["GATE_VERSION"] = "1.55.0"
+        self.env["GATE_VERSION"] = "8.30.0"
         self.assertEqual(self.run_gate("--base", self.base).returncode, 21)
         self.assertFalse(self.calls.exists())
 
@@ -793,7 +827,7 @@ class SecretGateTests(unittest.TestCase):
         self.assertFalse(self.calls.exists())
 
     def test_git_tracing_does_not_receive_scanner_credentials(self):
-        """A synthetic credential reaches the scanner without a Git trace file."""
+        """Neither the scanner nor its Git child receives a hosted credential or trace configuration."""
         trace = self.root / "git-trace.json"
         marker = "synthetic-auth-context-marker"
         self.env.update(
@@ -805,7 +839,7 @@ class SecretGateTests(unittest.TestCase):
         fake.write_text(
             fake.read_text().replace(
                 "args = sys.argv[1:]",
-                f"assert os.environ.get('GITGUARDIAN_API_KEY') == {marker!r}\nargs = sys.argv[1:]",
+                "assert 'GITGUARDIAN_API_KEY' not in os.environ\nargs = sys.argv[1:]",
             )
         )
         result = self.run_gate("--base", self.base)

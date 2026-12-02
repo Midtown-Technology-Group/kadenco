@@ -1,4 +1,4 @@
-"""Fail-closed ggshield gate for committed PR history or Git pre-push input."""
+"""Fail-closed offline Gitleaks gate for committed PR history or Git pre-push input."""
 
 import sys
 
@@ -191,7 +191,7 @@ def command_environment():
     env = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("PYTHON", "GITGUARDIAN_", "GG_", "GIT_TRACE"))
+        if not name.startswith(("PYTHON", "GITGUARDIAN_", "GG_", "GITLEAKS_", "GIT_TRACE"))
     }
     for name in (
         "GIT_DIR",
@@ -245,7 +245,7 @@ def command_environment():
 
 def executable(name):
     """Resolve approved tools outside the checkout, including on Windows."""
-    if name not in {"git", "ggshield"}:
+    if name not in {"git", "gitleaks"}:
         return None
     roots = checkout_roots()
     os.environ["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
@@ -390,90 +390,59 @@ def push_range(line):
 
 
 def scan(revisions, executable):
-    # Keep native authentication, but prevent config/dotenv/fail-open/logging
-    # settings from changing this gate. Never persist or forward findings.
-    """Run strict ggshield scans and suppress sensitive scanner diagnostics."""
-    env = {
-        k: v
-        for k, v in command_environment().items()
-        if not k.startswith(("GITGUARDIAN_", "GG_"))
-    }
-    for key in ("GITGUARDIAN_API_KEY", "GITGUARDIAN_INSTANCE"):
-        if key in os.environ:
-            env[key] = os.environ[key]
-    env.update(
-        GITGUARDIAN_DONT_LOAD_ENV="1",
-        GITGUARDIAN_EXIT_ZERO="false",
-        GITGUARDIAN_FAIL_ON_SERVER_ERROR="true",
+    """Scan the selected Git history offline without repository suppressions."""
+    env = dict(
+        command_environment(),
         GIT_NO_REPLACE_OBJECTS="1",
         GIT_GRAFT_FILE=os.devnull,
         GIT_TERMINAL_PROMPT="0",
         GCM_INTERACTIVE="Never",
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0="advice.graftFileDeprecated",
+        GIT_CONFIG_VALUE_0="false",
         GIT_DIR=git("rev-parse", "--absolute-git-dir"),
         GIT_WORK_TREE=git("rev-parse", "--show-toplevel"),
     )
     with tempfile.TemporaryDirectory(prefix="secret-gate-") as directory:
         version = subprocess.run(
-            [executable, "--version"],
-            check=False,
-            env=env,
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            timeout=30,
+            [executable, "version"], check=False, env=env, cwd=directory,
+            capture_output=True, text=True, timeout=30,
         )
-        match = re.fullmatch(
-            r"ggshield, version (\d+)\.(\d+)\.(\d+)\s*", version.stdout
-        )
-        if version.returncode or not match:
-            raise GateError(
-                21, "UNAVAILABLE: cannot verify the approved ggshield version."
-            )
-        if not (1, 56, 1) <= tuple(map(int, match.groups())) < (2, 0, 0):
-            raise GateError(21, "UNAVAILABLE: ggshield >=1.56.1,<2 is required.")
-        config = Path(directory) / "config.yaml"
-        config.write_text(
-            "version: 2\nexit_zero: false\nsecret:\n  show_secrets: false\n",
-            encoding="utf-8",
-        )
+        if version.returncode or version.stdout.strip() != "8.30.1":
+            raise GateError(21, "UNAVAILABLE: approved Gitleaks 8.30.1 is required.")
+        config = Path(directory) / "rules.toml"
+        config.write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+        ignore = Path(directory) / ".gitleaksignore"
+        ignore.touch()
         for revision, count in revisions:
             print(f"SCANNING: {count} commit(s), {revision}", flush=True)
-            # Even censored findings can include sensitive source context.
+            log_args = (
+                "--root --full-history --diff-merges=separate --format=medium "
+                "--no-notes --no-color --no-ext-diff --no-show-signature "
+                f"--no-textconv --no-renames --src-prefix=a/ --dst-prefix=b/ {revision} --"
+            )
+            # Even redacted findings may include sensitive source context.
             result = subprocess.run(
                 [
-                    executable,
-                    "--no-check-for-updates",
-                    "--config-path",
-                    str(config),
-                    "secret",
-                    "scan",
-                    "commit-range",
-                    "--all-secrets",
-                    revision,
+                    executable, "git", "--config", str(config),
+                    "--gitleaks-ignore-path", str(ignore), "--ignore-gitleaks-allow",
+                    "--redact=100", "--no-banner", "--log-level", "error",
+                    "--exit-code", "90", "--log-opts", log_args,
+                    directory,
                 ],
-                check=False,
-                env=env,
-                cwd=directory,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=1800,
+                check=False, env=env, cwd=directory,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800,
             )
-            if result.returncode == 1:
-                raise GateError(
-                    1,
-                    "FINDINGS: secrets detected; remediate before publication.",
-                )
-            if result.returncode == 3:
-                raise GateError(
-                    3,
-                    "AUTH_FAILED: restore approved native ggshield authentication.",
-                )
+            if result.returncode == 90:
+                raise GateError(1, "FINDINGS: secrets detected; remediate before publication.")
             if result.returncode:
                 raise GateError(
                     4,
                     f"SCAN_ERROR: scanner exit {result.returncode}; publication blocked.",
                 )
-    return 0
+            # Gitleaks can log a Git subprocess error and still return zero.
+            if result.stderr:
+                raise GateError(4, "SCAN_ERROR: scanner reported an error; publication blocked.")
 
 
 def verify_snapshot(args, head, selected):
@@ -537,16 +506,16 @@ def main(argv=None, stream=None):
             raise GateError(
                 10, "SKIPPED: no outgoing commits; no clean scan is claimed."
             )
-        scanner = executable("ggshield")
+        scanner = executable("gitleaks")
         if not scanner:
             raise GateError(
                 21,
-                "UNAVAILABLE: install approved ggshield; publication blocked.",
+                "UNAVAILABLE: install approved Gitleaks; publication blocked.",
             )
         scan(revisions, scanner)
         verify_snapshot(args, head, selected)
         print(
-            f"CLEAN: ggshield passed for {sum(n for _, n in revisions)} commit scan(s)."
+            f"CLEAN: Gitleaks passed for {sum(n for _, n in revisions)} commit scan(s)."
         )
         return 0
     except GateError as error:
