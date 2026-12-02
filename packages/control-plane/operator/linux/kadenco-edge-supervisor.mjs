@@ -16,8 +16,8 @@ const cfg = JSON.parse(readFileSync(CONFIG, "utf8"));
 // supervisor and run-edge (through central-supervisor.json) must load the
 // same file, the one kadenco-edge-ctl.mjs manages.
 if (!cfg.configPath || !cfg.supervisorConfig) throw Error("policy_path_required");
-if (JSON.parse(readFileSync(cfg.supervisorConfig, "utf8")).configPath !== cfg.configPath)
-  throw Error("policy_path_mismatch");
+const supervisorConfig = JSON.parse(readFileSync(cfg.supervisorConfig, "utf8"));
+if (supervisorConfig.configPath !== cfg.configPath) throw Error("policy_path_mismatch");
 const policy = JSON.parse(readFileSync(cfg.configPath, "utf8"));
 const port = policy.port ?? 41880;
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("invalid_edge_port");
@@ -207,12 +207,32 @@ try {
   const tunnelKey = field(tunnelRecord, cfg.keeper.tunnelField);
   if (tunnelKey.startsWith("tunnel_")) throw Error("vault_field_invalid");
   const mcpBearer = field(secrets, "MCP Bearer");
+  const additionalOwners = supervisorConfig.additionalOwnerBearerFields ?? {};
+  if (typeof additionalOwners !== "object" || Array.isArray(additionalOwners))
+    throw Error("invalid_additional_owners");
+  const ownerTokens = [["eddie", mcpBearer]];
+  for (const [id, label] of Object.entries(additionalOwners)) {
+    if (
+      id === "eddie" ||
+      !/^[a-zA-Z0-9_-]{1,100}$/.test(id) ||
+      typeof label !== "string" ||
+      !label.trim() ||
+      !policy.principals.some(
+        (principal) => principal.id === id && !principal.eddieCaller && !principal.eddieHostCaller,
+      )
+    )
+      throw Error("invalid_additional_owner");
+    const token = field(secrets, label);
+    if (ownerTokens.some(([, existing]) => existing === token))
+      throw Error("duplicate_owner_bearer");
+    ownerTokens.push([id, token]);
+  }
   if (!(cfg.executorExpiresAt > Date.now())) throw Error("executor_expired");
   stage = "start_adapter";
   const bootstrap = JSON.stringify({
     stateKey: field(secrets, "State Key"),
     executorToken: field(secrets, "Executor Bearer"),
-    ownerTokens: [["eddie", mcpBearer]],
+    ownerTokens,
   });
   children.adapter = child(
     process.execPath,
