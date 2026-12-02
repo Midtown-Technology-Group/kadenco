@@ -5,6 +5,13 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
 
 ## Unreleased
 
+## 0.1.0-alpha.28
+
+- Let the Linux edge load separate Keeper credentials for additional owners and
+  reject oversized bootstrap payloads before launching the adapter.
+- Update the MCP client's cross-spawn dependency and the control-plane test
+  suite's ws dependency to patched versions.
+
 ## 0.1.0-alpha.27
 
 - Fleet update follow-ups from the first rollout: npm and the updater self-test
