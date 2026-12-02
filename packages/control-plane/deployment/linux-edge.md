@@ -56,6 +56,17 @@ loopback Host header expected by the adapter, and preserves each caller's
 `Authorization` header. Verify that anonymous requests are refused and that each
 owner uses its own receipts before enabling subscriptions or native commands.
 
+For an OAuth MCP client, use a separate Cloudflare Access application with
+Managed OAuth and an Allow policy limited to the admitted owner's Entra account.
+Keep the tunnel scoped to `/mcp` and require that application's Access JWT at the
+connector. In the edge policy, set `mcpAccess` to the application's `issuer`,
+`audience`, Entra `identityProviderId`, admitted `principalId`, and exact
+`email`. Set `expiresAt` in Unix milliseconds no later than the admitted owner's
+central expiry. Use an audience distinct from the guest collaboration application.
+The adapter verifies the Access JWT and checks the live local principal on every
+MCP request. Its separate Keeper bearer remains private to the edge for central
+coordination. An Access assertion does not authenticate the operator status route.
+
 ## Fleet host access
 
 The edge's SSH key is authorized on every fleet host with

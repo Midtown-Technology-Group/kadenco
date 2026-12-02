@@ -5,11 +5,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { generateKeyPair, SignJWT } from "jose";
 import { Webhook } from "standardwebhooks";
 import { Store } from "../dist/store.mjs";
 import { Bridge, FOLLOWUP } from "../dist/bridge.mjs";
 import { callbackUrl, publicAddress, postWebhook } from "../dist/webhook.mjs";
 import { httpServer, principalFor } from "../dist/server.mjs";
+import { accessIdentity } from "../dist/collaboration-http.mjs";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { listenLoopback } from "./support/listen.mjs";
 
@@ -376,6 +378,93 @@ test("callback SSRF defenses reject private addresses, redirects by design, and 
     ]),
     /address_denied/,
   );
+});
+
+test("MCP Access assertions confer only the configured owner's active scope", async (t) => {
+  const f = fixture(t);
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const owner = { id: "second-owner", sessions: ["b"] };
+  f.policy.principals.push(owner);
+  const access = (f.policy.mcpAccess = {
+    issuer: "https://example.cloudflareaccess.com",
+    audience: "dedicated-mcp",
+    identityProviderId: randomUUID(),
+    principalId: owner.id,
+    email: "owner@example.test",
+    expiresAt: Date.now() + 60000,
+  });
+  let email = access.email;
+  const authenticateAccess = accessIdentity({
+    keySet: async () => publicKey,
+    fetchImpl: async () =>
+      Response.json({
+        user_uuid: "owner-subject",
+        email,
+        idp: { id: access.identityProviderId, type: "azureAD" },
+      }),
+  });
+  const server = httpServer(f.bridge, { authenticateAccess });
+  await listenLoopback(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const sign = (audience = access.audience) =>
+    new SignJWT({ type: "app", email })
+      .setProtectedHeader({ alg: "RS256" })
+      .setIssuer(access.issuer)
+      .setAudience(audience)
+      .setSubject("owner-subject")
+      .setExpirationTime("5m")
+      .sign(privateKey);
+  const call = (headers) =>
+    fetch(url + "/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "list_sessions",
+        accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "list_sessions",
+          arguments: {},
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+          },
+        },
+      }),
+    });
+  const bearer = { authorization: "Bearer " + f.token };
+  const assertion = { "cf-access-jwt-assertion": await sign() };
+  const accepted = await call({ ...assertion, ...bearer });
+  const ownerBody = await accepted.text();
+  assert.equal(accepted.status, 200, ownerBody);
+  assert.match(ownerBody, /thread-b/);
+  assert.doesNotMatch(ownerBody, /thread-a/);
+  const existing = await call(bearer);
+  assert.equal(existing.status, 200);
+  assert.match(await existing.text(), /thread-a/);
+  const status = await fetch(url + "/status", { headers: assertion });
+  assert.equal(status.status, 401);
+  for (const token of ["forged", await sign("guest-application")]) {
+    const rejected = await call({ ...bearer, "cf-access-jwt-assertion": token });
+    assert.equal(rejected.status, 401);
+  }
+  email = "other@example.test";
+  assert.equal((await call({ "cf-access-jwt-assertion": await sign() })).status, 401);
+  email = access.email;
+  owner.enabled = false;
+  assert.equal((await call(assertion)).status, 401);
+  owner.enabled = true;
+  access.expiresAt = Date.now() - 1;
+  assert.equal((await call(assertion)).status, 401);
 });
 
 test("MCP 2.0 authenticated discovery, tools and events through official SDK HTTP", async (t) => {

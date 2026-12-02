@@ -5,6 +5,11 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
 
 ## Unreleased
 
+## 0.1.0-alpha.29
+
+- Let a dedicated Cloudflare Managed OAuth application authenticate an admitted
+  MCP owner through an exact Entra identity and expiring local policy mapping.
+
 ## 0.1.0-alpha.28
 
 - Let the Linux edge load separate Keeper credentials for additional owners and

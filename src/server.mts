@@ -32,6 +32,7 @@ import {
 } from "./exchange.mjs";
 import { readReasons } from "./read-errors.mjs";
 import { statusReport } from "./status.mjs";
+import { accessIdentity } from "./collaboration-http.mjs";
 import {
   resolveArgs,
   continueArgs,
@@ -879,7 +880,7 @@ export function makeMcp(
   return server;
 }
 
-export function httpServer(bridge) {
+export function httpServer(bridge, { authenticateAccess = accessIdentity() } = {}) {
   const host = localhostHostValidation(),
     origin = localhostOriginValidation();
   const server = createServer(async (req, res) => {
@@ -926,7 +927,37 @@ export function httpServer(bridge) {
     }
     let owner;
     try {
-      owner = principalFor(req.headers.authorization, bridge.policy());
+      const policy = bridge.policy();
+      const access = policy.mcpAccess;
+      const assertion = req.headers["cf-access-jwt-assertion"];
+      if (access && assertion !== undefined) {
+        try {
+          const user = await authenticateAccess(assertion, access);
+          const current = bridge.policy();
+          const active = current.mcpAccess;
+          const principal = current.principals.find((p) => p.id === access.principalId);
+          const now = Date.now();
+          if (
+            active?.issuer === access.issuer &&
+            active.audience === access.audience &&
+            active.identityProviderId === access.identityProviderId &&
+            active.email === access.email &&
+            active.principalId === access.principalId &&
+            active.expiresAt > now &&
+            user.expiresAt > now &&
+            user.email === active.email &&
+            principal &&
+            principal.enabled !== false &&
+            !principal.eddieCaller &&
+            !principal.eddieHostCaller
+          )
+            owner = principal.id;
+        } catch {
+          // A rejected Access assertion cannot fall back to another principal.
+        }
+      } else {
+        owner = principalFor(req.headers.authorization, policy);
+      }
     } catch {
       res.writeHead(503);
       res.end();
