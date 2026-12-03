@@ -16,16 +16,17 @@ work without inspecting implementation logs.
 
 ## First workstreams
 
-| Workstream             | First deliverable                                                                                   | Evidence to advance                                                                              |
-| ---------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Effect runtime         | Release and promotion reconciliation with explicit pending, verified, refused, and unknown outcomes | Lost dispatch response, interrupted startup, delayed policy adoption, no repeated mutation       |
-| Alchemy infrastructure | Disposable Worker and SQLite Durable Object stack                                                   | Create, second apply with no changes, upgrade with retained data, and teardown in isolation      |
-| Collaboration UI       | Typed model for one guest-collaboration journey                                                     | State transitions and commands tested from the same fixtures as the existing journey             |
-| Compatibility          | Record invariants and map them to existing checks                                                   | Canonical tests for MCP, owner isolation, native receipts, durable events, recovery, and release |
+| Workstream                   | First deliverable                                                                                   | Evidence to advance                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Effect runtime               | Release and promotion reconciliation with explicit pending, verified, refused, and unknown outcomes | Lost dispatch response, interrupted startup, delayed policy adoption, no repeated mutation       |
+| Alchemy infrastructure       | Disposable Worker and SQLite Durable Object stack                                                   | Create, second apply with no changes, upgrade with retained data, and teardown in isolation      |
+| Collaboration UI exploration | Typed model for one guest-collaboration journey                                                     | Revisit if a guest workflow needs capabilities beyond T3's native sharing                        |
+| Compatibility                | Record invariants and map them to existing checks                                                   | Canonical tests for MCP, owner isolation, native receipts, durable events, recovery, and release |
 
-Effect and Alchemy can advance independently through their first prototypes.
-The UI work can use synthetic fixtures while the runtime evolves. Integration
-depends on all three prototypes and the compatibility review.
+Effect and Alchemy can advance independently with the compatibility review.
+T3's native Share with Guest runs through Midtown's custom Cloudflare tunnels.
+Keep the collaboration prototype available for exploration. The core rewrite
+can integrate and ship without a frontend decision.
 
 The [Effect reconciler](effect/README.md) uses Effect 4.2.0 and a read-only
 port for the existing release observation. The [Alchemy stack](alchemy/README.md)
@@ -58,7 +59,7 @@ their outcomes before using the new adapter for any release.
 
 ## Decisions before integration
 
-1. Select a compatible set of Effect, Alchemy, and UI versions from the
+1. Select compatible Effect and Alchemy versions from the
    prototype lockfiles. Record build targets and bundle or startup differences.
 2. Choose the first production-shaped adapter seam. Prefer the one that can
    run the current acceptance checks without changes to the persisted schema.
