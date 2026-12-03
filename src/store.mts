@@ -172,12 +172,15 @@ export class Store {
     const rows = this.pendingDiagnostics;
     if (!rows.length) return;
     this.pendingDiagnostics = [];
+    // A rolled-back batch must not advance the prune cadence.
+    const writes = this.diagnosticWrites;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.writeDiagnostics(rows);
       this.db.exec("COMMIT");
     } catch (e) {
       if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      this.diagnosticWrites = writes;
       throw e;
     }
   }
@@ -252,6 +255,7 @@ export class Store {
     // Rows queued before this transaction commit on their own first, so its
     // rollback cannot erase them.
     this.drainDiagnostics();
+    const writes = this.diagnosticWrites;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const r = fn();
@@ -259,6 +263,7 @@ export class Store {
       return r;
     } catch (e) {
       this.db.exec("ROLLBACK");
+      this.diagnosticWrites = writes;
       throw e;
     }
   }

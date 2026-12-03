@@ -127,6 +127,15 @@ test("diagnostic rows are batched into one commit, yet every reader and close se
   );
   await delay(1200);
   assert.equal(store.diagnostics("g", 0, 10).length, 0);
+  // A rolled-back write does not advance the prune cadence.
+  const writes = store.diagnosticWrites;
+  assert.throws(() =>
+    store.transaction(() => {
+      store.diagnostic(diagnosticRecord("h", "host_read", Date.now()));
+      throw Error("abort");
+    }),
+  );
+  assert.equal(store.diagnosticWrites, writes);
   assert.equal(count(store), 517);
   // Close flushes pending rows before closing the database.
   store.diagnostic(diagnosticRecord("e", "host_read", Date.now()));
