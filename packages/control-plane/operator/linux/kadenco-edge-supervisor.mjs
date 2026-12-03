@@ -296,6 +296,10 @@ try {
   log("running", { adapterPid: children.adapter.pid, tunnelPid: children.tunnel.pid });
   let fenceFailures = 0;
   let lastHealth = 0;
+  // Log every ready<->degraded transition, so short stalls that never reach the
+  // fence rule are visible in the journal with their health code and duration.
+  let lastState = "ready";
+  let degradedSince = 0;
   while (!stopping && !exited(children.adapter) && !exited(children.tunnel)) {
     for (const f of children.forwards)
       if (exited(f.child) && Date.now() >= f.retryAt && !stopping) {
@@ -321,6 +325,15 @@ try {
         }
       }
       if (stopping) break;
+      if (state !== lastState) {
+        if (state === "degraded") {
+          degradedSince = Date.now();
+          const reason =
+            typeof h.reason === "string" && /^[a-z_]{1,64}$/.test(h.reason) ? h.reason : null;
+          log("degraded", { code: h.code, reason });
+        } else log("recovered", { degraded_ms: Date.now() - degradedSince });
+        lastState = state;
+      }
       status(state);
     }
     await sleep(2000);

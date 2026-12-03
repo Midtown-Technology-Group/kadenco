@@ -9,6 +9,8 @@ export class Store {
   declare key: Buffer;
   declare db: DatabaseSync;
   declare diagnosticWrites: number;
+  declare pendingDiagnostics: [string, string, string][];
+  declare diagnosticTimer: ReturnType<typeof setTimeout> | undefined;
   declare verdicts: Map<string, Map<string, [string, boolean]>> | undefined;
   constructor(path: string, key: Buffer) {
     if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error("32_byte_state_key_required");
@@ -26,6 +28,8 @@ export class Store {
       `CREATE INDEX IF NOT EXISTS records_signature ON records(kind, id, substr(value,1,${SIGNATURE_CHARS}))`,
     );
     this.diagnosticWrites = 0;
+    this.pendingDiagnostics = [];
+    this.diagnosticTimer = undefined;
   }
   encode(value) {
     const nonce = randomBytes(12),
@@ -140,18 +144,54 @@ export class Store {
   diagnostic(value) {
     // Encrypted like all other operational records. Seven days / 25,000 rows,
     // with at most 127 transient excess rows between pruning operations.
-    this.db
-      .prepare("INSERT INTO diagnostics(at,host,value) VALUES(?,?,?)")
-      .run(value.at, value.host, this.encode(value));
-    if (this.diagnosticWrites++ % 128 === 0) {
-      this.db
-        .prepare(
-          "DELETE FROM diagnostics WHERE at<? OR seq <= (SELECT COALESCE(MAX(seq),0)-25000 FROM diagnostics)",
-        )
-        .run(new Date(Date.now() - 7 * 86400000).toISOString());
+    // Rows are batched into one commit per second (or per 256 rows): with
+    // synchronous=FULL every autocommit is an fsync on the main thread, and
+    // per-row commits stalled the edge under host disk contention. Readers
+    // flush first, so they always see every recorded row; a crash can lose at
+    // most the last second of diagnostics, never records or audit.
+    this.pendingDiagnostics.push([value.at, value.host, this.encode(value)]);
+    if (this.pendingDiagnostics.length >= 256) this.flushDiagnostics();
+    else if (!this.diagnosticTimer) {
+      this.diagnosticTimer = setTimeout(() => {
+        try {
+          this.flushDiagnostics();
+        } catch {
+          // Best-effort telemetry; a failed batch is dropped, never retried unboundedly.
+        }
+      }, 1000);
+      this.diagnosticTimer.unref?.();
+    }
+  }
+  flushDiagnostics() {
+    clearTimeout(this.diagnosticTimer);
+    this.diagnosticTimer = undefined;
+    const rows = this.pendingDiagnostics;
+    if (!rows.length) return;
+    this.pendingDiagnostics = [];
+    // Inside a caller's open transaction the rows simply join it.
+    const own = !this.db.isTransaction;
+    if (own) this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const insert = this.db.prepare("INSERT INTO diagnostics(at,host,value) VALUES(?,?,?)");
+      let prune = false;
+      for (const [at, host, value] of rows) {
+        insert.run(at, host, value);
+        if (this.diagnosticWrites++ % 128 === 0) prune = true;
+      }
+      if (prune)
+        this.db
+          .prepare(
+            "DELETE FROM diagnostics WHERE at<? OR seq <= (SELECT COALESCE(MAX(seq),0)-25000 FROM diagnostics)",
+          )
+          .run(new Date(Date.now() - 7 * 86400000).toISOString());
+      if (own) this.db.exec("COMMIT");
+    } catch (e) {
+      if (own && this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw e;
     }
   }
   diagnostics(host, after = 0, limit = 50) {
+    this.flushDiagnostics();
     return this.db
       .prepare(
         "SELECT seq,value FROM diagnostics WHERE host=? AND seq>? AND at>=? ORDER BY seq LIMIT ?",
@@ -187,6 +227,7 @@ export class Store {
     };
   }
   latestDiagnostic(host) {
+    this.flushDiagnostics();
     const r = this.db
       .prepare("SELECT value FROM diagnostics WHERE host=? ORDER BY seq DESC LIMIT 1")
       .get(host);
@@ -204,6 +245,10 @@ export class Store {
     }
   }
   close() {
-    this.db.close();
+    try {
+      this.flushDiagnostics();
+    } finally {
+      this.db.close();
+    }
   }
 }

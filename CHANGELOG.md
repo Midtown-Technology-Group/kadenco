@@ -5,6 +5,14 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
 
 ## Unreleased
 
+- Commit diagnostic rows once per second (or per 256 rows) instead of once per
+  row. Each per-row commit was an fsync on the edge's main thread, which stalled
+  health and MCP requests when the shared host disk was busy. Readers and
+  shutdown flush pending rows first; a crash can lose at most the last second of
+  diagnostics, never records or audit rows.
+- The Linux edge supervisor logs every `degraded` and `recovered` health
+  transition with the health code and how long the edge was degraded.
+
 ## 0.1.0-alpha.30
 
 - Run release reconciliation and sidecar polling on Effect. Shutdown stops
