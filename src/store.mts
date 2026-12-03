@@ -9,6 +9,8 @@ export class Store {
   declare key: Buffer;
   declare db: DatabaseSync;
   declare diagnosticWrites: number;
+  declare pendingDiagnostics: [string, string, string][];
+  declare diagnosticTimer: ReturnType<typeof setTimeout> | undefined;
   declare verdicts: Map<string, Map<string, [string, boolean]>> | undefined;
   constructor(path: string, key: Buffer) {
     if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error("32_byte_state_key_required");
@@ -26,6 +28,8 @@ export class Store {
       `CREATE INDEX IF NOT EXISTS records_signature ON records(kind, id, substr(value,1,${SIGNATURE_CHARS}))`,
     );
     this.diagnosticWrites = 0;
+    this.pendingDiagnostics = [];
+    this.diagnosticTimer = undefined;
   }
   encode(value) {
     const nonce = randomBytes(12),
@@ -140,18 +144,72 @@ export class Store {
   diagnostic(value) {
     // Encrypted like all other operational records. Seven days / 25,000 rows,
     // with at most 127 transient excess rows between pruning operations.
-    this.db
-      .prepare("INSERT INTO diagnostics(at,host,value) VALUES(?,?,?)")
-      .run(value.at, value.host, this.encode(value));
-    if (this.diagnosticWrites++ % 128 === 0) {
+    // Outside a transaction, rows are batched into one commit per timer tick
+    // (about a second) or per 256 rows: with synchronous=FULL every autocommit
+    // is an fsync on the main thread, and per-row commits stalled the edge
+    // under host disk contention. Inside a transaction a row joins it directly
+    // and shares its commit or rollback, exactly as an unbatched insert would.
+    // Readers flush first, so they see every recorded row. Diagnostics are
+    // best-effort: a crash, an exit with rows queued, or a failed batch commit
+    // loses those queued rows, never records or audit.
+    const row: [string, string, string] = [value.at, value.host, this.encode(value)];
+    if (this.db.isTransaction) return this.writeDiagnostics([row]);
+    this.pendingDiagnostics.push(row);
+    if (this.pendingDiagnostics.length >= 256) this.flushDiagnostics();
+    else if (!this.diagnosticTimer) {
+      this.diagnosticTimer = setTimeout(() => this.drainDiagnostics(), 1000);
+      this.diagnosticTimer.unref?.();
+    }
+  }
+  /** Commits queued diagnostics in their own transaction. It never joins an
+   * open transaction (whose rollback would erase rows recorded before it), so
+   * inside one it leaves the queue for the next flush. Throws on failure; the
+   * failed batch is dropped, never retried unboundedly. */
+  flushDiagnostics() {
+    if (this.db.isTransaction) return;
+    clearTimeout(this.diagnosticTimer);
+    this.diagnosticTimer = undefined;
+    const rows = this.pendingDiagnostics;
+    if (!rows.length) return;
+    this.pendingDiagnostics = [];
+    // A rolled-back batch must not advance the prune cadence.
+    const writes = this.diagnosticWrites;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.writeDiagnostics(rows);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      this.diagnosticWrites = writes;
+      throw e;
+    }
+  }
+  /** flushDiagnostics() for callers whose own work must not fail because
+   * best-effort telemetry could not be committed (readers, the timer, close,
+   * and the start of a caller's transaction). */
+  drainDiagnostics() {
+    try {
+      this.flushDiagnostics();
+    } catch {
+      // Dropped: see flushDiagnostics().
+    }
+  }
+  private writeDiagnostics(rows: [string, string, string][]) {
+    const insert = this.db.prepare("INSERT INTO diagnostics(at,host,value) VALUES(?,?,?)");
+    let prune = false;
+    for (const [at, host, value] of rows) {
+      insert.run(at, host, value);
+      if (this.diagnosticWrites++ % 128 === 0) prune = true;
+    }
+    if (prune)
       this.db
         .prepare(
           "DELETE FROM diagnostics WHERE at<? OR seq <= (SELECT COALESCE(MAX(seq),0)-25000 FROM diagnostics)",
         )
         .run(new Date(Date.now() - 7 * 86400000).toISOString());
-    }
   }
   diagnostics(host, after = 0, limit = 50) {
+    this.drainDiagnostics();
     return this.db
       .prepare(
         "SELECT seq,value FROM diagnostics WHERE host=? AND seq>? AND at>=? ORDER BY seq LIMIT ?",
@@ -187,12 +245,17 @@ export class Store {
     };
   }
   latestDiagnostic(host) {
+    this.drainDiagnostics();
     const r = this.db
       .prepare("SELECT value FROM diagnostics WHERE host=? ORDER BY seq DESC LIMIT 1")
       .get(host);
     return r ? this.decode(r.value) : undefined;
   }
   transaction(fn) {
+    // Rows queued before this transaction commit on their own first, so its
+    // rollback cannot erase them.
+    this.drainDiagnostics();
+    const writes = this.diagnosticWrites;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const r = fn();
@@ -200,10 +263,12 @@ export class Store {
       return r;
     } catch (e) {
       this.db.exec("ROLLBACK");
+      this.diagnosticWrites = writes;
       throw e;
     }
   }
   close() {
+    this.drainDiagnostics();
     this.db.close();
   }
 }

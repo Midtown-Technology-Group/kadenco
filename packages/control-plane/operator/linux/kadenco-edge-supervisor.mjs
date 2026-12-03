@@ -135,6 +135,7 @@ function forward(route) {
 
 /** Same rule as central-health.ps1: three consecutive edge_lease_unavailable
  * 503s mean this process lost its lease and must be restarted fresh. */
+const KNOWN_HEALTH_REASONS = new Set(["edge_lease_unavailable", "edge_runtime_closed"]);
 function fenceDecision(previous, code, reason) {
   const count = code === 503 && reason === "edge_lease_unavailable" ? Math.min(3, previous + 1) : 0;
   return { failures: count, restart: count >= 3 };
@@ -296,6 +297,12 @@ try {
   log("running", { adapterPid: children.adapter.pid, tunnelPid: children.tunnel.pid });
   let fenceFailures = 0;
   let lastHealth = 0;
+  // Log every ready<->degraded transition seen by the 15-second health sample,
+  // so stalls that never reach the fence rule are visible in the journal with
+  // their health code and duration. A stall that begins and ends between two
+  // samples is not observed or journaled by the supervisor.
+  let lastState = "ready";
+  let degradedSince = 0;
   while (!stopping && !exited(children.adapter) && !exited(children.tunnel)) {
     for (const f of children.forwards)
       if (exited(f.child) && Date.now() >= f.retryAt && !stopping) {
@@ -321,6 +328,15 @@ try {
         }
       }
       if (stopping) break;
+      if (state !== lastState) {
+        if (state === "degraded") {
+          degradedSince = Date.now();
+          // Only known edge codes reach the journal, never arbitrary response text.
+          const reason = KNOWN_HEALTH_REASONS.has(h.reason) ? h.reason : h.reason ? "other" : null;
+          log("degraded", { code: h.code, reason });
+        } else log("recovered", { degraded_ms: Date.now() - degradedSince });
+        lastState = state;
+      }
       status(state);
     }
     await sleep(2000);

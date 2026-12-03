@@ -10,6 +10,9 @@ import {
   diagnoseWorkerCycle,
 } from "../dist/diagnostics.mjs";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { T3FleetTransport } from "../dist/fleet-transport-read.mjs";
 import { httpServer } from "../dist/server.mjs";
@@ -78,6 +81,72 @@ test("concurrent origins stay isolated and errors/metadata cannot leak secrets",
     ),
     (e) => e === error,
   );
+});
+
+test("diagnostic rows are batched into one commit, yet every reader and close sees them", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kadenco-diag-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const key = randomBytes(32);
+  const path = join(dir, "state.db");
+  const count = (s) => s.db.prepare("SELECT COUNT(*) n FROM diagnostics").get().n;
+  const store = new Store(path, key);
+  for (let i = 0; i < 3; i++) store.diagnostic(diagnosticRecord("a", "host_read", Date.now()));
+  // Not committed per row: nothing has reached SQLite yet.
+  assert.equal(count(store), 0);
+  // Readers flush first, so they observe every recorded row.
+  assert.equal(store.diagnostics("a", 0, 10).length, 3);
+  assert.equal(store.latestDiagnostic("a").host, "a");
+  // A full batch commits immediately.
+  for (let i = 0; i < 256; i++) store.diagnostic(diagnosticRecord("b", "host_read", Date.now()));
+  assert.equal(count(store), 259);
+  // The one-second timer commits a partial batch on its own.
+  store.diagnostic(diagnosticRecord("c", "host_read", Date.now()));
+  await delay(1200);
+  assert.equal(count(store), 260);
+  // Inside a caller's transaction rows join it rather than nesting.
+  store.transaction(() => {
+    for (let i = 0; i < 256; i++) store.diagnostic(diagnosticRecord("d", "host_read", Date.now()));
+  });
+  assert.equal(count(store), 516);
+  // Rows queued before a transaction commit on their own: its rollback,
+  // even after an in-transaction read, cannot erase them.
+  store.diagnostic(diagnosticRecord("f", "host_read", Date.now()));
+  assert.throws(() =>
+    store.transaction(() => {
+      assert.equal(store.latestDiagnostic("f").host, "f");
+      throw Error("abort");
+    }),
+  );
+  assert.equal(count(store), 517);
+  // Rows recorded inside a transaction share its rollback, now or later.
+  assert.throws(() =>
+    store.transaction(() => {
+      store.diagnostic(diagnosticRecord("g", "host_read", Date.now()));
+      throw Error("abort");
+    }),
+  );
+  await delay(1200);
+  assert.equal(store.diagnostics("g", 0, 10).length, 0);
+  // A rolled-back write does not advance the prune cadence.
+  const writes = store.diagnosticWrites;
+  assert.throws(() =>
+    store.transaction(() => {
+      store.diagnostic(diagnosticRecord("h", "host_read", Date.now()));
+      throw Error("abort");
+    }),
+  );
+  assert.equal(store.diagnosticWrites, writes);
+  assert.equal(count(store), 517);
+  // Close flushes pending rows before closing the database.
+  store.diagnostic(diagnosticRecord("e", "host_read", Date.now()));
+  store.close();
+  const reopened = new Store(path, key);
+  try {
+    assert.equal(count(reopened), 518);
+    assert.equal(reopened.diagnostics("e", 0, 10).length, 1);
+  } finally {
+    reopened.close();
+  }
 });
 
 test("diagnostics are encrypted, bounded, exclude expired rows and paginate without exposing another host", (t) => {
