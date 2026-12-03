@@ -5,6 +5,8 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
 
 ## Unreleased
 
+## 0.1.0-alpha.31
+
 - Batch diagnostic rows into one commit per timer tick (about a second) or per
   256 rows instead of one commit per row. Each per-row commit was an fsync on
   the edge's main thread, which stalled health and MCP requests when the shared
