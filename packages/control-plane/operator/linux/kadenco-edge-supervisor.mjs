@@ -135,6 +135,7 @@ function forward(route) {
 
 /** Same rule as central-health.ps1: three consecutive edge_lease_unavailable
  * 503s mean this process lost its lease and must be restarted fresh. */
+const KNOWN_HEALTH_REASONS = new Set(["edge_lease_unavailable", "edge_runtime_closed"]);
 function fenceDecision(previous, code, reason) {
   const count = code === 503 && reason === "edge_lease_unavailable" ? Math.min(3, previous + 1) : 0;
   return { failures: count, restart: count >= 3 };
@@ -328,8 +329,8 @@ try {
       if (state !== lastState) {
         if (state === "degraded") {
           degradedSince = Date.now();
-          const reason =
-            typeof h.reason === "string" && /^[a-z_]{1,64}$/.test(h.reason) ? h.reason : null;
+          // Only known edge codes reach the journal, never arbitrary response text.
+          const reason = KNOWN_HEALTH_REASONS.has(h.reason) ? h.reason : h.reason ? "other" : null;
           log("degraded", { code: h.code, reason });
         } else log("recovered", { degraded_ms: Date.now() - degradedSince });
         lastState = state;

@@ -5,13 +5,17 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
 
 ## Unreleased
 
-- Commit diagnostic rows once per second (or per 256 rows) instead of once per
-  row. Each per-row commit was an fsync on the edge's main thread, which stalled
-  health and MCP requests when the shared host disk was busy. Readers and
-  shutdown flush pending rows first; a crash can lose at most the last second of
-  diagnostics, never records or audit rows.
+- Batch diagnostic rows into one commit per timer tick (about a second) or per
+  256 rows instead of one commit per row. Each per-row commit was an fsync on
+  the edge's main thread, which stalled health and MCP requests when the shared
+  host disk was busy. Rows recorded inside a transaction still join it and share
+  its rollback; queued rows commit before any transaction starts. Readers and
+  shutdown flush pending rows first. Diagnostics stay best-effort: a crash, an
+  exit with rows queued or a failed batch commit can lose queued diagnostic rows,
+  never records or audit rows.
 - The Linux edge supervisor logs every `degraded` and `recovered` health
-  transition with the health code and how long the edge was degraded.
+  transition with the health code, a known edge reason code (otherwise `other`)
+  and how long the edge was degraded.
 
 ## 0.1.0-alpha.30
 

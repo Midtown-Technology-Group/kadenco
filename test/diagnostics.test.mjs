@@ -103,17 +103,37 @@ test("diagnostic rows are batched into one commit, yet every reader and close se
   store.diagnostic(diagnosticRecord("c", "host_read", Date.now()));
   await delay(1200);
   assert.equal(count(store), 260);
-  // Inside a caller's transaction a full batch joins it rather than nesting.
+  // Inside a caller's transaction rows join it rather than nesting.
   store.transaction(() => {
     for (let i = 0; i < 256; i++) store.diagnostic(diagnosticRecord("d", "host_read", Date.now()));
   });
   assert.equal(count(store), 516);
+  // Rows queued before a transaction commit on their own: its rollback,
+  // even after an in-transaction read, cannot erase them.
+  store.diagnostic(diagnosticRecord("f", "host_read", Date.now()));
+  assert.throws(() =>
+    store.transaction(() => {
+      assert.equal(store.latestDiagnostic("f").host, "f");
+      throw Error("abort");
+    }),
+  );
+  assert.equal(count(store), 517);
+  // Rows recorded inside a transaction share its rollback, now or later.
+  assert.throws(() =>
+    store.transaction(() => {
+      store.diagnostic(diagnosticRecord("g", "host_read", Date.now()));
+      throw Error("abort");
+    }),
+  );
+  await delay(1200);
+  assert.equal(store.diagnostics("g", 0, 10).length, 0);
+  assert.equal(count(store), 517);
   // Close flushes pending rows before closing the database.
   store.diagnostic(diagnosticRecord("e", "host_read", Date.now()));
   store.close();
   const reopened = new Store(path, key);
   try {
-    assert.equal(count(reopened), 517);
+    assert.equal(count(reopened), 518);
     assert.equal(reopened.diagnostics("e", 0, 10).length, 1);
   } finally {
     reopened.close();
