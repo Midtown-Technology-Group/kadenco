@@ -8,5 +8,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["alchemy.run.ts", "stack-config.ts", "worker.ts"]
+  "include": ["alchemy.run.ts", "cf-adoption.run.ts", "stack-config.ts", "worker.ts"]
 }
