@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test reconcile.spec.mts",
+    "test": "node --test reconcile.spec.mts shadow.spec.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

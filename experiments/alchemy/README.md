@@ -47,6 +47,18 @@ a cloud Worker, Durable Object, and Secrets Store entries even during planning.
 
 ## Evidence for a separately authorized cloud rehearsal
 
+The project-local Node CLI requires `@effect/platform-node` alongside
+`alchemy`. Check the selected profile and run a plan with input disabled
+before authorizing any apply:
+
+```sh
+npm exec -- alchemy --no-input profile show --profile SANDBOX
+npm exec -- alchemy --no-input plan --profile SANDBOX --stage proof-0123456789ab alchemy.run.ts
+```
+
+Run from this directory and replace the example stage with a fresh stage.
+Use an authenticated Cloudflare profile authorized for the target account.
+
 1. Record the sandbox account, stage, computed script name, source/build digest,
    and operator. Independently check the script name is absent before the first
    apply. Use a dedicated local state directory and retain its state until

@@ -35,9 +35,12 @@ Cloudflare provisioning and adoption need a separate disposable-stack run.
 The [guest UI](foldkit/README.md) uses an Effect UI preview because Foldkit's
 maintainers now recommend it for new frontends. Its data comes from fixtures.
 
-Start integration by adapting the existing release ledger and operator readback
-to the reconciler. Run both implementations against the same fixture and compare
-their outcomes before using the new adapter for any release.
+The Effect shadow test now runs both implementations against the same SQLite
+release ledger and captured deployment probes. It checks resume after a lost
+response, pending startup, missing and changed evidence, and completion.
+The shadow also distinguishes delayed policy adoption from edge readiness when
+an independent policy readback is supplied. The release command still owns all
+writes. Live operator readback is a later integration step.
 
 ## Compatibility requirements
 
