@@ -297,8 +297,10 @@ try {
   log("running", { adapterPid: children.adapter.pid, tunnelPid: children.tunnel.pid });
   let fenceFailures = 0;
   let lastHealth = 0;
-  // Log every ready<->degraded transition, so short stalls that never reach the
-  // fence rule are visible in the journal with their health code and duration.
+  // Log every ready<->degraded transition seen by the 15-second health sample,
+  // so stalls that never reach the fence rule are visible in the journal with
+  // their health code and duration. A stall that begins and ends between two
+  // samples is not observed or journaled by the supervisor.
   let lastState = "ready";
   let degradedSince = 0;
   while (!stopping && !exited(children.adapter) && !exited(children.tunnel)) {

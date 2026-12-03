@@ -13,7 +13,7 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
   shutdown flush pending rows first. Diagnostics stay best-effort: a crash, an
   exit with rows queued or a failed batch commit can lose queued diagnostic rows,
   never records or audit rows.
-- The Linux edge supervisor logs every `degraded` and `recovered` health
+- The Linux edge supervisor logs every sampled `degraded` and `recovered` health
   transition with the health code, a known edge reason code (otherwise `other`)
   and how long the edge was degraded.
 
