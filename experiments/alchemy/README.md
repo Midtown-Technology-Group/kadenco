@@ -107,3 +107,51 @@ without writing, and the rolled-back v1 invocation reported the same object
 ID and row value. The namespace ID was stable across both deployed versions.
 Independent inventory reads confirmed both the Worker and its namespace were
 absent after cleanup.
+
+## Adoption through the authenticated cf CLI
+
+The separate [adoption stack](cf-adoption.run.ts) uses Alchemy's resource
+lifecycle with a read-only provider. It records a disposable Worker in Alchemy's
+local state and checks Cloudflare again on each plan. The existing `cf` profile
+supplies Cloudflare authentication. The provider reads the active deployment
+and version, the Worker and its public URL settings, and the FLEETS binding
+and SQLite namespace. Resource removal retains the Worker.
+
+Deploy a disposable Worker through `cf` before opening an empty directory for
+the Alchemy state. Name the stage `proof-<12 lowercase hex digits>` and the
+Worker `kadenco-alchemy-<stage>`. Record the expected IDs independently
+through `cf`, then set these variables for the Alchemy process.
+
+- `KADENCO_CF_ENTRYPOINT` is the absolute path to the installed
+  `cf/bin/cf` Node entrypoint from the pinned control-plane dependencies.
+- `KADENCO_CF_PROFILE` selects an existing named profile if one is needed.
+- `KADENCO_CF_ACCOUNT_ID`, `KADENCO_CF_WORKER_ID`,
+  `KADENCO_CF_DEPLOYMENT_ID`, `KADENCO_CF_VERSION_ID`, and
+  `KADENCO_CF_NAMESPACE_ID` identify the exact disposable resource and binding.
+
+From the empty directory, run the installed Alchemy CLI and pass the absolute
+stack path and explicit stage for each command.
+
+```sh
+node "$ALCHEMY_CLI" --no-input plan --stage "$STAGE" "$STACK"
+node "$ALCHEMY_CLI" --no-input plan --adopt --stage "$STAGE" "$STACK"
+node "$ALCHEMY_CLI" --no-input deploy --adopt --yes --stage "$STAGE" "$STACK"
+node "$ALCHEMY_CLI" --no-input plan --stage "$STAGE" "$STACK"
+```
+
+Require the first plan to refuse the unowned Worker, the adoption plan to
+identify the single existing resource, and the ordinary plan after adoption
+to report no changes. An incorrect expected namespace ID must fail the plan.
+Read back the Worker, deployment, and namespace through `cf` afterward. Use
+`cf` to delete the exact disposable Worker and independently confirm that its
+namespace is gone. This qualifies Alchemy's adoption and planning engine
+through the custom provider. The stock Cloudflare provider uses separate
+authentication and has a separate rehearsal above.
+
+On December 3, 2026 UTC, the Midtown rehearsal used
+`kadenco-alchemy-proof-17b963eef3b4`. The ordinary plan refused the unowned
+Worker. Explicit adoption persisted the existing resource, and the next plan
+reported no changes. A wrong expected namespace failed. Independent `cf`
+readback confirmed the same Worker, deployment, version, and SQLite namespace
+`8fd96a5ef0674dffa8e9d8e74500357b`. After cleanup, the Worker and namespace
+were both absent.
