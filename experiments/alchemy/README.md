@@ -86,3 +86,24 @@ Kadenco's live namespace, fleet name, audit receipts, release bindings, and
 credential custody is a separate acceptance decision.
 [Alchemy DO adoption](https://alchemy.run/cloudflare/compute/durable-objects/#adopt-a-worker-deployed-by-wrangler)
 · [Cloudflare DO code updates](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/)
+
+## Cloudflare CLI comparison
+
+A disposable Worker deployed with the existing authenticated `cf` CLI can
+establish a provider baseline before an Alchemy adoption rehearsal. Use the
+same SQLite export and same-Worker binding in a separate build directory.
+Disable public URLs, preview URLs, and route bindings. A bounded scheduled
+probe can seed synthetic state and emit readback evidence without opening an
+HTTP ingress. Record the deployed version, exact namespace ID, synthetic row,
+upgrade and rollback observations, and independent cleanup readback.
+
+A `cf` deployment tests Cloudflare behavior. Alchemy's plan convergence needs
+its own evidence.
+
+The Midtown rehearsal on December 3, 2026 used `cf` to deploy
+`kadenco-cf-proof-43a69deb457c`. Cloudflare reported `use_sqlite: true` for
+the namespace. A scheduled invocation seeded the row on v1, v2 read it
+without writing, and the rolled-back v1 invocation reported the same object
+ID and row value. The namespace ID was stable across both deployed versions.
+Independent inventory reads confirmed both the Worker and its namespace were
+absent after cleanup.
