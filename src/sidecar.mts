@@ -121,12 +121,13 @@ export async function startSidecar(options: SidecarOptions = {}): Promise<Sideca
   let stopped = false,
     inFlight = Promise.resolve(),
     stopping: Promise<void> | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstPollTimer: ReturnType<typeof setTimeout> | undefined;
+  let polling: Promise<() => Promise<void>> | undefined;
   const eventLoop = monitorEventLoopDelay({ resolution: 20 });
   const shutdown = () =>
     (stopping ??= (async () => {
       stopped = true;
-      clearTimeout(timer);
+      clearTimeout(firstPollTimer);
       eventLoop.disable();
       // Load the shutdown runtime after stopping poll admission, off the
       // standalone listener's cold-start path.
@@ -158,6 +159,7 @@ export async function startSidecar(options: SidecarOptions = {}): Promise<Sideca
               ),
             { concurrency: "unbounded" },
           );
+          const poll = yield* attemptCleanup(async () => (await polling)?.());
           const drained = yield* attemptCleanup(() => inFlight);
           const resources = yield* Effect.forEach(
             [
@@ -168,7 +170,7 @@ export async function startSidecar(options: SidecarOptions = {}): Promise<Sideca
             ],
             attemptCleanup,
           );
-          const errors = [streams, ...listeners, drained, ...resources]
+          const errors = [streams, ...listeners, poll, drained, ...resources]
             .filter(Result.isFailure)
             .map((result) => result.failure);
           if (errors.length) throw new AggregateError(errors, "sidecar shutdown failed");
@@ -245,15 +247,31 @@ export async function startSidecar(options: SidecarOptions = {}): Promise<Sideca
       } catch {
         store.audit("worker.cycle", "bridge", "failed");
       }
-      if (!stopped)
-        timer = setTimeout(
-          () => {
-            inFlight = cycle();
-          },
-          Math.max(5000, config.pollMs ?? 10000),
-        );
     }
     inFlight = cycle();
+    const pollMs = Math.max(5000, config.pollMs ?? 10000);
+    // Keep the listener's cold-start path free of the polling runtime. Load it
+    // when the first scheduled cycle is due, after the immediate cycle.
+    void inFlight.then(
+      () => {
+        if (stopped) return;
+        firstPollTimer = setTimeout(() => {
+          polling = import("./sidecar-polling.mjs").then(({ startPolling }) =>
+            startPolling(
+              () => (inFlight = cycle()),
+              pollMs,
+              () => stopped,
+            ),
+          );
+          void polling
+            .catch(() => {
+              if (!stopped) store?.audit("worker.cycle", "bridge", "failed");
+            })
+            .catch(() => {});
+        }, pollMs);
+      },
+      () => {},
+    );
     return { address: () => (server?.address() as AddressInfo | null) ?? null, shutdown };
   } catch (error) {
     try {
