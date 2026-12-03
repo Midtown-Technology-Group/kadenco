@@ -2156,7 +2156,7 @@ test("by default startup waits out a predecessor's full 120 s lease", async (t) 
   }
 });
 
-test("startup refuses immediately on non-fence refusals and after the claim deadline", async () => {
+test("startup refuses immediately on non-fence refusals and after the claim deadline", async (t) => {
   const refused = await leaseFixture(() => ({ reason: "forbidden" }));
   try {
     await assert.rejects(refused.start({ startupClaimMs: 10000 }), /edge_lease_unavailable/);
@@ -2165,9 +2165,19 @@ test("startup refuses immediately on non-fence refusals and after the claim dead
     refused.cleanup();
   }
   const fenced = await leaseFixture(() => ({ reason: "fenced" }));
+  let now = 0;
+  const delays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (callback: () => void, delay: number) => {
+    delays.push(delay);
+    now += delay;
+    return realSetTimeout(callback, 0);
+  });
   try {
     await assert.rejects(fenced.start({ startupClaimMs: 1200 }), /edge_lease_unavailable/);
-    assert.ok(fenced.attempts() >= 2 && fenced.attempts() <= 3);
+    assert.deepEqual(delays, [500, 700], "the final backoff is bounded by the claim deadline");
+    assert.equal(fenced.attempts(), 2, "no claim starts at or after the deadline");
   } finally {
     fenced.cleanup();
   }
