@@ -1,0 +1,152 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  background: #eff3f7;
+  color: #15334c;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #1976ab;
+  outline-offset: 3px;
+}
+
+.page {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+.page-header {
+  margin-block-end: 1.5rem;
+}
+
+h1,
+h2,
+.page-header p,
+.scope {
+  margin: 0;
+}
+
+.page-header p,
+.scope {
+  color: #425b72;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.threads,
+.panel {
+  padding: 1rem;
+  background: white;
+  border: 1px solid #c3d2df;
+  border-radius: 0.75rem;
+}
+
+.threads {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.threads button,
+.compose button {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #a8bdce;
+  border-radius: 0.4rem;
+}
+
+.threads button {
+  text-align: start;
+  background: #f5f7fa;
+  color: #15334c;
+}
+
+.threads button[aria-pressed="true"] {
+  background: #dceef9;
+  border-color: #1976ab;
+  font-weight: 600;
+}
+
+.panel {
+  overflow-wrap: anywhere;
+}
+
+.scope {
+  margin-block-start: 0.35rem;
+}
+
+.timeline,
+.proposals {
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li,
+.proposals li {
+  padding: 0.8rem;
+  margin-block: 0.6rem;
+  border-radius: 0.4rem;
+  background: #f5f7fa;
+}
+
+.timeline p,
+.proposals p,
+.compose p {
+  margin: 0.4rem 0 0;
+  white-space: pre-wrap;
+}
+
+.compose {
+  display: grid;
+  justify-items: start;
+  gap: 0.55rem;
+  padding-block-start: 0.7rem;
+  border-top: 1px solid #c3d2df;
+}
+
+.compose label {
+  font-weight: 600;
+}
+
+.compose textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.55rem;
+  border-radius: 0.4rem;
+  border: 1px solid #859db0;
+}
+
+.compose button {
+  background: #145885;
+  color: white;
+}
+
+.compose button:disabled {
+  background: #e4ebf1;
+  color: #405a72;
+  cursor: default;
+}
+
+@media (max-width: 44rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

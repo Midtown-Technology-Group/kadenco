@@ -1,0 +1,12 @@
+{
+  "name": "@kadenco/effect-promotion-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test reconcile.spec.mts shadow.spec.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "effect": "4.2.0"
+  }
+}
