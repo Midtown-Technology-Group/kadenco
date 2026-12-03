@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { createServer as httpServer } from "node:http";
+import { startPolling } from "../dist/sidecar-polling.mjs";
 import { startSidecar } from "../dist/sidecar.mjs";
 import { listenLoopback } from "./support/listen.mjs";
 
@@ -130,6 +131,77 @@ test("operator runtime replaces local observation and owns startup and cleanup",
   }
   assert.equal(closes, 1);
   assert.equal(localEffects, 0);
+});
+
+test("shutdown drains an admitted cycle before closing the runtime", async () => {
+  const f = await fixture();
+  await new Promise((resolve) => f.listener.close(resolve));
+  let enter, finish;
+  const entered = new Promise((resolve) => (enter = resolve));
+  const gate = new Promise((resolve) => (finish = resolve));
+  const events = [];
+  const sidecar = await startSidecar({
+    ...f.options,
+    runtimeFactory: () => ({
+      outboundOnly: true,
+      async cycle() {
+        events.push("cycle started");
+        enter();
+        await gate;
+        events.push("cycle finished");
+      },
+      async close() {
+        events.push("runtime closed");
+      },
+    }),
+  });
+  try {
+    await entered;
+    const shutdown = sidecar.shutdown();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events, ["cycle started"]);
+    finish();
+    await shutdown;
+    assert.deepEqual(events, ["cycle started", "cycle finished", "runtime closed"]);
+  } finally {
+    finish();
+    await sidecar.shutdown();
+    f.cleanup();
+  }
+});
+
+test("interrupting scheduled polling drains an active cycle", { timeout: 3000 }, async () => {
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const events = [];
+  let cycles = 0;
+  let stopped = false;
+  const stop = startPolling(
+    async () => {
+      if (++cycles === 1) return;
+      events.push("cycle started");
+      entered.resolve();
+      await gate.promise;
+      events.push("cycle finished");
+    },
+    1,
+    () => stopped,
+  );
+  try {
+    await entered.promise;
+    stopped = true;
+    const shutdown = stop().then(() => events.push("polling stopped"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events, ["cycle started"]);
+    gate.resolve();
+    await shutdown;
+    assert.deepEqual(events, ["cycle started", "cycle finished", "polling stopped"]);
+    assert.equal(cycles, 2);
+  } finally {
+    stopped = true;
+    gate.resolve();
+    await stop();
+  }
 });
 
 test("failed runtime bootstrap opens no listener and releases backend and store", async () => {
