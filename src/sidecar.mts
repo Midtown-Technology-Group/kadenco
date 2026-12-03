@@ -128,39 +128,52 @@ export async function startSidecar(options: SidecarOptions = {}): Promise<Sideca
       stopped = true;
       clearTimeout(timer);
       eventLoop.disable();
-      const errors: unknown[] = [];
-      try {
-        collaboration?.stopStreams?.();
-      } catch (error) {
-        errors.push(error);
-      }
-      const listeners = await Promise.allSettled(
-        [server, collaboration].filter(Boolean).map(
-          (s) =>
-            new Promise<void>((resolve, reject) => {
-              if (!s.listening) return resolve();
-              s.close((error) => (error ? reject(error) : resolve()));
-            }),
-        ),
+      // Load the shutdown runtime after stopping poll admission, off the
+      // standalone listener's cold-start path.
+      const [Effect, Result] = await Promise.all([
+        import("effect/Effect"),
+        import("effect/Result"),
+      ]);
+      const attemptCleanup = (close: () => unknown) =>
+        Effect.result(
+          Effect.tryPromise({
+            try: async () => {
+              await close();
+            },
+            catch: (error) => error,
+          }),
+        );
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const streams = yield* attemptCleanup(() => collaboration?.stopStreams?.());
+          const listeners = yield* Effect.forEach(
+            [server, collaboration].filter((listener) => listener !== undefined),
+            (s) =>
+              attemptCleanup(
+                () =>
+                  new Promise<void>((resolve, reject) => {
+                    if (!s.listening) return resolve();
+                    s.close((error) => (error ? reject(error) : resolve()));
+                  }),
+              ),
+            { concurrency: "unbounded" },
+          );
+          const drained = yield* attemptCleanup(() => inFlight);
+          const resources = yield* Effect.forEach(
+            [
+              () => runtime?.close(),
+              () => reader?.close(),
+              () => backend?.close(),
+              () => store?.close(),
+            ],
+            attemptCleanup,
+          );
+          const errors = [streams, ...listeners, drained, ...resources]
+            .filter(Result.isFailure)
+            .map((result) => result.failure);
+          if (errors.length) throw new AggregateError(errors, "sidecar shutdown failed");
+        }),
       );
-      for (const result of listeners) if (result.status === "rejected") errors.push(result.reason);
-      try {
-        await inFlight;
-      } catch (error) {
-        errors.push(error);
-      }
-      for (const close of [
-        () => runtime?.close(),
-        () => reader?.close(),
-        () => backend?.close(),
-        () => store?.close(),
-      ])
-        try {
-          await close();
-        } catch (error) {
-          errors.push(error);
-        }
-      if (errors.length) throw new AggregateError(errors, "sidecar shutdown failed");
     })());
   try {
     backend = await (options.backendFactory ?? projectionBackend)(config);

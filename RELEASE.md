@@ -52,7 +52,8 @@ directory outside the checkout. The directory contains a nonsecret plan:
 }
 ```
 
-Run `node scripts/release.mjs ABSOLUTE_PLAN_JSON --apply --deploy`.
+Install the locked coordinator dependencies with `npm ci --ignore-scripts`,
+then run `node scripts/release.mjs ABSOLUTE_PLAN_JSON --apply --deploy`.
 Omit `--deploy` to stop at publication. The command uses the existing authenticated
 GitHub CLI. It never logs in, reads tokens, changes review gates or merges PRs.
 The source must belong to protected main history and match the checked-out version.

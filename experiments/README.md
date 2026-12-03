@@ -40,7 +40,11 @@ release ledger and captured deployment probes. It checks resume after a lost
 response, pending startup, missing and changed evidence, and completion.
 The shadow also distinguishes delayed policy adoption from edge readiness when
 an independent policy readback is supplied. The release command still owns all
-writes. Live operator readback is a later integration step.
+writes. Its reconciliation now runs on Effect with the same SQLite ledger,
+release identity, observation ports, and receipt format. The sidecar shutdown
+also uses Effect to close listeners, drain any in-flight cycle, and release its
+resources in order. Live operator and sidecar qualification remain rollout
+steps.
 
 ## Compatibility requirements
 
