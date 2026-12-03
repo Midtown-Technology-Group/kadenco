@@ -5,6 +5,13 @@ GitHub Release, artifact or fleet rollout exists; consult release evidence.
 
 ## Unreleased
 
+## 0.1.0-alpha.30
+
+- Run release reconciliation and sidecar polling on Effect. Shutdown stops
+  admitting new cycles and waits for in-flight native work before closing state.
+- Add a disposable Alchemy adoption rehearsal that reads Cloudflare through an
+  existing `cf` profile and verifies the active Worker and SQLite namespace.
+
 ## 0.1.0-alpha.29
 
 - Let a dedicated Cloudflare Managed OAuth application authenticate an admitted
