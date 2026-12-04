@@ -57,11 +57,11 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "playwright-core": "1.65.1",
     "tsrs": "0.20.1-ts7.1.0-beta",
     "typescript": "7.0.2",
-    "vite-plus": "1.7.0"
+    "vite-plus": "1.8.0"
   },
   "optionalDependencies": {
     "sigstore": "5.0.1"
