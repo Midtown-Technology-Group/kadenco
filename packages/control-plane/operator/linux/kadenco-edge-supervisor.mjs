@@ -99,9 +99,11 @@ function child(command, args, options) {
 }
 function forward(route) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(route.host)) throw Error("invalid_forward");
-  if (
-    !(Number.isInteger(route.remotePort) && route.remotePort >= 1024 && route.remotePort <= 65535)
-  )
+  if (!(
+    Number.isInteger(route.remotePort) &&
+    route.remotePort >= 1024 &&
+    route.remotePort <= 65535
+  ))
     throw Error("invalid_forward");
   if (!policy.nativeDelivery?.hosts?.some((h) => h.ssh === route.host))
     throw Error("unenrolled_forward");

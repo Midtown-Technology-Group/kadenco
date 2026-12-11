@@ -360,14 +360,12 @@ async function status() {
 // Ready only if, after the probes, the unit is still active under the same main
 // process whose ready record was read.
 const ready = (s) => {
-  if (
-    !(
-      s?.service === "active" &&
-      s?.supervisor?.state === "ready" &&
-      s?.edge === "up" &&
-      s?.tunnel === "ready"
-    )
-  )
+  if (!(
+    s?.service === "active" &&
+    s?.supervisor?.state === "ready" &&
+    s?.edge === "up" &&
+    s?.tunnel === "ready"
+  ))
     return false;
   const now = unit();
   return now.state === "active" && now.mainPid === s.mainPid;
