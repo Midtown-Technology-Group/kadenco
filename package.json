@@ -59,7 +59,7 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "playwright-core": "1.66.0",
-    "tsrs": "0.20.1-ts7.1.0-beta",
+    "tsrs": "7.1.0",
     "typescript": "7.0.2",
     "vite-plus": "1.10.0"
   },
