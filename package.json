@@ -46,9 +46,9 @@
     "pre-pr": "npm run secret-scan"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/node": "2.1.3",
+    "@modelcontextprotocol/server": "2.6.0",
     "effect": "4.2.1",
     "ipaddr.js": "2.5.0",
     "jose": "6.3.1",
@@ -58,13 +58,13 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "tsrs": "7.1.0",
-    "typescript": "7.0.2",
-    "vite-plus": "1.10.0"
+    "typescript": "7.1.2",
+    "vite-plus": "1.11.1"
   },
   "optionalDependencies": {
-    "sigstore": "5.0.2"
+    "sigstore": "5.0.3"
   },
   "overrides": {
     "@hono/node-server": "2.1.6"
