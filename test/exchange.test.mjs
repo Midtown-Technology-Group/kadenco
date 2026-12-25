@@ -696,6 +696,7 @@ test("MCP 2.0 event discovery and subscriptions expose only the exact authorized
         accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
         "Mcp-Method": method,
+        ...(params.name ? { "Mcp-Name": params.name } : {}),
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
