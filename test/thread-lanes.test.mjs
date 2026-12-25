@@ -341,6 +341,7 @@ test("MCP discovery advertises two-way thread subscriptions before any session e
           "content-type": "application/json",
           "MCP-Protocol-Version": "2026-07-28",
           "Mcp-Method": method,
+          ...(params.name ? { "Mcp-Name": params.name } : {}),
           accept: "application/json, text/event-stream",
         },
         body: JSON.stringify({
