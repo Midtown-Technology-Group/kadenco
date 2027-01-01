@@ -47,11 +47,12 @@ be absent after replacing the edge cache; never claim historical completeness.
 
 ## Read-only interfaces
 
-`get_event_delivery_history` accepts `subscription_id`, `event_id`, optional
-`limit` (1-100), and the previous response's `next_cursor`. The cursor is bound
-to this exact delivery and its central/edge source. Changing sources requires a
-fresh read; the API returns `history_source_changed` instead of mixing sequence
-spaces. Existing active subscription, owner and host/project checks still apply.
+`get_event_delivery_history` accepts `subscription_id`, `event_id` and an optional
+`limit` (1–100, default 50). Omit `cursor` on the first call. To continue, pass
+the response's entire `next_cursor` object as `cursor` with the same subscription
+and event IDs. Stop when `next_cursor` is null. If the delivery moves between
+edge and central audit, `history_source_changed` means to restart without a cursor.
+Existing active subscription, owner and host/project checks still apply.
 Expired/revoked subscriptions or access are denied, as with central receipts.
 
 Central rows mean `claim_processed`, `dispatch_permitted`, `result_recorded` or
