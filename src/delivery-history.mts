@@ -13,7 +13,10 @@ export const deliveryHistoryArgs = z
     cursor: z
       .object({ source: sources, delivery_id: z.string().max(2200), after_sequence: sequence })
       .strict()
-      .optional(),
+      .optional()
+      .describe(
+        "Omit on the first request. Pass the previous next_cursor unchanged as cursor for the same subscription and event. Stop when next_cursor is null.",
+      ),
     limit: z.number().int().min(1).max(100).default(50),
   })
   .strict();
@@ -175,22 +178,19 @@ export async function deliveryHistory(bridge: Bridge, owner: string, input: unkn
     const raw = await bridge.deliveryHistory(owner, d.central_id, after, p.limit);
     if (raw?.reason === "forbidden") throw denied();
     const parsed = centralHistory.safeParse(raw);
+    if (!parsed.success) throw unavailable();
+    const r = parsed.data;
+    // Reject oversized pages. Trimming one could advance the cursor past unseen rows.
     if (
-      !parsed.success ||
-      parsed.data.id !== d.central_id ||
-      parsed.data.subscription_id !== p.subscription_id ||
-      parsed.data.event_id !== p.event_id ||
-      parsed.data.items.some(
-        (row, i, rows) => row.sequence <= after || (i > 0 && row.sequence <= rows[i - 1].sequence),
-      ) ||
-      (parsed.success &&
-        parsed.data.next_sequence !== null &&
-        parsed.data.next_sequence !== parsed.data.items.at(-1)?.sequence) ||
-      (parsed.success &&
-        parsed.data.delivery_acknowledged !== (parsed.data.state === "acknowledged"))
+      r.id !== d.central_id ||
+      r.subscription_id !== p.subscription_id ||
+      r.event_id !== p.event_id ||
+      r.items.length > p.limit ||
+      r.items.some((row, i, rows) => row.sequence <= (i === 0 ? after : rows[i - 1].sequence)) ||
+      (r.next_sequence !== null && r.next_sequence !== r.items.at(-1)?.sequence) ||
+      r.delivery_acknowledged !== (r.state === "acknowledged")
     )
       throw unavailable();
-    const r = parsed.data;
     const labels = {
       outbox_claim: "claim_processed",
       outbox_begin: "dispatch_permitted",

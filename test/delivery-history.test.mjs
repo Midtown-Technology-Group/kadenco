@@ -127,14 +127,14 @@ test("history rejects foreign owners, revoked grants, expired subscriptions and 
   const b = fixture();
   t.after(() => b.store.close());
   await assert.rejects(deliveryHistory(b, "other", { subscription_id, event_id }), /forbidden/);
-  await assert.rejects(
-    deliveryHistory(b, "owner", {
-      subscription_id,
-      event_id,
-      cursor: { source: "central_audit", delivery_id: id, after_sequence: 0 },
-    }),
-    /history_source_changed/,
-  );
+  for (const cursor of [
+    { source: "central_audit", delivery_id: id, after_sequence: 0 },
+    { source: "edge_audit", delivery_id: "other:" + event_id, after_sequence: 1 },
+  ])
+    await assert.rejects(
+      deliveryHistory(b, "owner", { subscription_id, event_id, cursor }),
+      /history_source_changed/,
+    );
   b.store.put("subscription", subscription_id, {
     ...b.store.get("subscription", subscription_id),
     expires: 1,
@@ -147,7 +147,7 @@ test("history rejects foreign owners, revoked grants, expired subscriptions and 
   b.policy().principals[0].enabled = false;
   await assert.rejects(deliveryHistory(b, "owner", { subscription_id, event_id }), /forbidden/);
 });
-test("central history keeps permits distinct from current receipt, validates ordering and rechecks revocation after await", async (t) => {
+function centralFixture(t) {
   const b = fixture();
   t.after(() => b.store.close());
   b.store.put("delivery", id, {
@@ -155,6 +155,10 @@ test("central history keeps permits distinct from current receipt, validates ord
     status: "centralized",
     central_id: "central-exact",
   });
+  return b;
+}
+test("central history keeps permits distinct from current receipt, validates ordering and rechecks revocation after await", async (t) => {
+  const b = centralFixture(t);
   let revoke = false,
     badOrder = false,
     calls = 0;
@@ -199,6 +203,58 @@ test("central history keeps permits distinct from current receipt, validates ord
   revoke = true;
   await assert.rejects(deliveryHistory(b, "owner", { subscription_id, event_id }), /forbidden/);
   assert.equal(calls, 3);
+});
+test("central history resumes at the last sequence and rejects pages beyond the requested limit", async (t) => {
+  const b = centralFixture(t);
+  const input = { subscription_id, event_id, limit: 1 };
+  const page = (sequences, next_sequence) => ({
+    id: "central-exact",
+    subscription_id,
+    event_id,
+    state: "pending",
+    attempts: 1,
+    http_status: null,
+    next_at: null,
+    items: sequences.map((sequence) => ({
+      sequence,
+      at: Date.now(),
+      operation: "outbox_claim",
+      principal_id: "executor",
+    })),
+    next_sequence,
+    delivery_acknowledged: false,
+    agent_completed: false,
+  });
+  b.deliveryHistory = async (_owner, _central, after, limit) => {
+    assert.equal(limit, 1);
+    if (after === 0) return page([7], 7);
+    assert.equal(after, 7);
+    return page([9], null);
+  };
+  const first = await deliveryHistory(b, "owner", input);
+  assert.deepEqual(first.next_cursor, {
+    source: "central_audit",
+    delivery_id: id,
+    after_sequence: 7,
+  });
+  const resume = { ...input, cursor: first.next_cursor };
+  const second = await deliveryHistory(b, "owner", resume);
+  assert.deepEqual(
+    second.items.map((item) => item.sequence),
+    [9],
+  );
+  assert.equal(second.next_cursor, null);
+  b.deliveryHistory = async () => page([9, 10], 10);
+  await assert.rejects(deliveryHistory(b, "owner", resume), { reason: "source_unavailable" });
+  const larger = await deliveryHistory(b, "owner", { ...resume, limit: 2 });
+  assert.equal(larger.items.length, 2);
+  assert.equal(larger.next_cursor.after_sequence, 10);
+  for (const invalid of [page([9, 9], 9), page([10, 9], 9), page([9, 10], 9)]) {
+    b.deliveryHistory = async () => invalid;
+    await assert.rejects(deliveryHistory(b, "owner", { ...resume, limit: 2 }), {
+      reason: "source_unavailable",
+    });
+  }
 });
 test("relay diagnostics are principal-scoped, redact arbitrary fields and advance across empty pages", async (t) => {
   const b = fixture();
@@ -254,15 +310,18 @@ test("MCP exposes read-only history and scoped request diagnostics through the e
   const tools = (await client.listTools()).tools;
   for (const name of ["get_event_delivery_history", "get_relay_request_diagnostics"])
     assert.equal(tools.find((tool) => tool.name === name).annotations.readOnlyHint, true);
-  assert.equal(
-    (
-      await client.callTool({
-        name: "get_event_delivery_history",
-        arguments: { subscription_id, event_id },
-      })
-    ).structuredContent.current.attempts,
-    0,
-  );
+  const name = "get_event_delivery_history";
+  const schema = tools.find((tool) => tool.name === name).inputSchema;
+  assert.match(schema.properties.cursor.description, /next_cursor/);
+  b.store.audit("webhook.delivery", id, "pending:503");
+  b.store.audit("webhook.delivery", id, "acknowledged:204");
+  const args = { subscription_id, event_id, limit: 1 };
+  const first = (await client.callTool({ name, arguments: args })).structuredContent;
+  assert.equal(first.current.attempts, 0);
+  assert.equal(first.items[0].http_status, 503);
+  const second = await client.callTool({ name, arguments: { ...args, cursor: first.next_cursor } });
+  assert.equal(second.structuredContent.items[0].http_status, 204);
+  assert.equal(second.structuredContent.next_cursor, null);
   assert.equal(
     (await client.callTool({ name: "get_relay_request_diagnostics", arguments: {} }))
       .structuredContent.items.length,
